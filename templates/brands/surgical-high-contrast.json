@@ -1,0 +1,40 @@
+{
+  "id": "surgical-high-contrast",
+  "name": "Surgical High-Contrast",
+  "description": "True charcoal-black studio canvas engineered for radiology (CT/MRI), endoscopy, microscopy, and photoreal 3D surgical anatomy clarity.",
+  "institution_name": "Surgical & Anatomical Visualization",
+  "logo_path": null,
+  "palette": {
+    "background": "#07090D",
+    "surface": "#11161F",
+    "surface_alt": "#1A2230",
+    "text_primary": "#F8FAFC",
+    "text_secondary": "#CBD5E1",
+    "accent_primary": "#22D3EE",
+    "accent_secondary": "#FACC15",
+    "clinical_alert": "#EF4444",
+    "clinical_positive": "#10B981",
+    "grid_line": "#1F2937",
+    "data_series": ["#22D3EE", "#FACC15", "#EF4444", "#10B981", "#A78BFA", "#F472B6"]
+  },
+  "typography": {
+    "display_font": "Inter",
+    "body_font": "Inter",
+    "mono_font": "JetBrains Mono",
+    "title_weight": 700,
+    "body_weight": 400
+  },
+  "layout": {
+    "safe_margin_16_9_px": 64,
+    "safe_margin_9_16_top_px": 220,
+    "safe_margin_9_16_bottom_px": 280,
+    "safe_margin_9_16_side_px": 60,
+    "caption_bg_rgba": "rgba(7, 9, 13, 0.90)",
+    "lower_third_style": "minimal_tag"
+  },
+  "end_card": {
+    "show_citations": true,
+    "show_disclaimer": true,
+    "disclaimer_text": "Anatomical visualization for postgraduate surgical and clinical education. Not a substitute for intraoperative navigation or supervision."
+  }
+}

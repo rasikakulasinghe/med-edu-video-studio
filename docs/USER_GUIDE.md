@@ -1,0 +1,327 @@
+# User Guide — `med-edu-video-studio` (`v0.1.0`)
+
+Welcome to **Medical Education Video Studio (`med-edu-video-studio`)** — an interactive Antigravity / Open Agent Skill for producing postgraduate-level medical educational videos (MBBS, MD, MRCP, USMLE Step 2/3, surgical fellowship, and CME) from 30-second vertical Reels/Shorts up to 15+ minute widescreen lectures.
+
+---
+
+## Table of Contents
+
+1. [How the Interactive Workflow Works](#1-how-the-interactive-workflow-works)
+2. [Prerequisites & Installation](#2-prerequisites--installation)
+3. [Optional Engines, Speech Models & API Keys](#3-optional-engines-speech-models--api-keys)
+4. [Choosing Your Input Options](#4-choosing-your-input-options)
+5. [Understanding the Two Approval Gates](#5-understanding-the-two-approval-gates)
+6. [Step-by-Step Real-World Examples](#6-step-by-step-real-world-examples)
+   - [Example 1 — Cardiology Lecture (Script + Audio, 16:9 Motion Graphic)](#example-1--cardiology-lecture-script--audio-169-motion-graphic)
+   - [Example 2 — Surgical 3D Anatomy Short (Topic Only, 9:16 3D Anatomy)](#example-2--surgical-3d-anatomy-short-topic-only-916-3d-anatomy)
+   - [Example 3 — Silent Radiology Teaching Module (Still Images + Burned-In Captions)](#example-3--silent-radiology-teaching-module-still-images--burned-in-captions)
+   - [Example 4 — Critical Care B-Roll Video & Post-Render Single-Scene Edit](#example-4--critical-care-b-roll-video--post-render-single-scene-edit)
+   - [Example 5 — Creating a Custom Institutional Brand Kit](#example-5--creating-a-custom-institutional-brand-kit)
+7. [Direct CLI Usage Reference](#7-direct-cli-usage-reference)
+8. [Troubleshooting & FAQ](#8-troubleshooting--faq)
+
+---
+
+## 1. How the Interactive Workflow Works
+
+Unlike "one-shot" video scripts that burn time rendering something inaccurate, `med-edu-video-studio` enforces a clinician-controlled **6-stage pipeline with two mandatory approval checkpoints**:
+
+```text
+Stage 0: Environment & Brand Preflight (hardware/GPU check + clinical theme)
+   │
+Stage 1: Flexible Intake (accepts script, audio, both, or bare topic + duration)
+   │
+Stage 2: Adaptive Idea Suggestions ──► [HARD STOP GATE 1: You choose an idea or ask for MORE]
+   │
+Stage 3: Text + Image Storyboard ────► [HARD STOP GATE 2: You inspect HTML viewer & approve or edit scenes]
+   │
+Stage 4: Resumable Mode-Routed Scene Render (only renders changed/pending scenes)
+   │
+Stage 5: Audio Mastering (-14 LUFS or Silent), Glossary-Locked Subtitles & Automated QA Gate
+   │
+Stage 6: Final Delivery (final.mp4, .srt/.vtt, clinical_facts.md, contact sheet) + Single-Scene Revisions
+```
+
+Key clinical safeguards built into every project:
+- **User-First Clinical Accuracy:** Your provided medical script, dosing, and guidelines are treated as ground truth. Supplemental claims added by the agent (e.g., when starting from a bare topic) are verified against PubMed / specialty guidelines and logged in `clinical_facts.md`.
+- **Single Visual Mode per Video:** You select **one** visual mode per video (`motion_graphic`, `still_image`, `broll_clip`, or `3d_anatomy`) so the visual grammar stays cohesive and clinical.
+- **Medical Spelling Lock:** Every project builds a `glossary.json` from pluggable specialty dictionaries + your script so subtitles never misspell terms like *pheochromocytoma*, *dapagliflozin*, *substantia nigra*, or *HFrEF*.
+
+---
+
+## 2. Prerequisites & Installation
+
+### 2.1 Core System Requirements (100% Free & Local)
+
+| Tool | Required For | Install (Ubuntu/Debian) | Install (macOS) | Install (Windows) |
+| :--- | :--- | :--- | :--- | :--- |
+| **Python 3.10+** + **Pillow** | All CLI scripts, storyboard previews, contact sheets | `sudo apt install python3 python3-pil` | `brew install python && pip3 install pillow` | `winget install Python.Python.3.12 && pip install pillow` |
+| **FFmpeg & FFprobe** | Video encoding, Ken Burns, `-14 LUFS` audio mix, subtitles, QA | `sudo apt install ffmpeg` | `brew install ffmpeg` | `winget install Gyan.FFmpeg` |
+| **Node.js 20+ & npm** | Optional Remotion (`motion_graphic`) and Three.js (`3d_anatomy`) engines | `sudo apt install nodejs npm` | `brew install node` | `winget install OpenJS.NodeJS` |
+| **Chrome / Chromium** | Headless rendering for Remotion & Three.js | `google-chrome` or `chromium` | Chrome / Edge | Chrome / Edge |
+
+> **Windows Path-Length Tip:** Keep the skill folder on a short path (e.g., `C:\med-edu-video-studio`) if using headless Chromium/Remotion on Windows.
+
+### 2.2 Installing the Skill into Antigravity
+
+Clone or copy `med-edu-video-studio/` into one of Antigravity's discovered skill locations:
+
+- **Global (available in every workspace):**
+  ```bash
+  git clone https://github.com/<your-username>/med-edu-video-studio.git ~/.gemini/config/skills/med-edu-video-studio
+  ```
+- **Project / Workspace specific:**
+  ```bash
+  git clone https://github.com/<your-username>/med-edu-video-studio.git <your-project>/.agents/skills/med-edu-video-studio
+  ```
+
+### 2.3 Running the Preflight Check
+
+Verify your environment and see realistic render-speed estimates for your hardware:
+
+```bash
+# macOS / Linux
+bash ~/.gemini/config/skills/med-edu-video-studio/scripts/setup.sh --check
+```
+
+```powershell
+# Windows PowerShell
+powershell -ExecutionPolicy Bypass -File "$HOME\.gemini\config\skills\med-edu-video-studio\scripts\setup.ps1" -Check
+```
+
+Example healthy output:
+```text
+=== med-edu-video-studio Environment Preflight (Unix) ===
+  [OK]      python3          -> /usr/bin/python3
+  [OK]      ffmpeg           -> /usr/bin/ffmpeg
+  [OK]      ffprobe          -> /usr/bin/ffprobe
+  [OK]      node             -> /usr/bin/node
+  [OK]      npm              -> /usr/bin/npm
+  [OK]      chrome/chromium  -> /usr/bin/google-chrome
+  [MISSING] blender (3D)     (optional or required depending on mode)
+```
+
+---
+
+## 3. Optional Engines, Speech Models & API Keys
+
+Core local rendering works out of the box with **zero paid API keys**. Install only the optional components you need:
+
+### 3.1 Optional Rendering Engines
+- **Remotion & Three.js Node dependencies** (unlocks rich React motion graphics & headless WebGL 3D anatomy):
+  ```bash
+  bash scripts/setup.sh --install
+  # Windows:
+  powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -Install
+  ```
+- **Blender 4.x CLI** (unlocks `blender_bpy` photorealistic CGI 3D anatomy):
+  - Ubuntu: `sudo apt install blender` or download from [blender.org](https://www.blender.org/download/)
+  - macOS: `brew install --cask blender`
+  - Windows: `winget install BlenderFoundation.Blender`
+
+### 3.2 Optional Local Speech & Alignment Models
+- **Local Word-Level Transcription (`faster-whisper`):**
+  ```bash
+  pip install faster-whisper
+  ```
+- **Free Offline Neural Narration (`kokoro`):**
+  ```bash
+  pip install kokoro soundfile numpy
+  ```
+
+### 3.3 Optional Cloud API Keys (Environment Variables Only)
+
+Never paste keys into chat or commit them inside project files. Export them in your shell profile (`~/.bashrc`, `~/.zshrc`, or Windows Environment Variables):
+
+| Environment Variable | Unlocks |
+| :--- | :--- |
+| `GEMINI_API_KEY` | Gemini TTS (`--tts gemini`) and optional Imagen/Veo generation |
+| `ELEVENLABS_API_KEY` | ElevenLabs medical narration (`--tts elevenlabs`) |
+| `PEXELS_API_KEY` | Free clinical/laboratory stock B-roll search (`asset_fetch.py --source pexels`) |
+| `PIXABAY_API_KEY` | Free stock medical B-roll fallback |
+| `RUNWAY_API_KEY` / `KLING_API_KEY` | Optional AI-generated B-roll clips |
+
+---
+
+## 4. Choosing Your Input Options
+
+When prompting Antigravity to make a video, you can provide **any subset** of these options (the agent asks once for anything missing):
+
+| Parameter | Options |
+| :--- | :--- |
+| **Content Input** | `script + audio` · `script only` · `audio only` · `topic + duration` |
+| **Visual Mode** *(1 per video)* | `motion_graphic` · `still_image` · `broll_clip` · `3d_anatomy` |
+| **3D Sub-Engines** *(only for `3d_anatomy`)* | Pick one or combine: `open_mesh_threejs` (BodyParts3D/Z-Anatomy/NIH 3D `.glb`), `procedural_threejs` (cellular/vascular WebGL), `blender_bpy` (photoreal Blender CGI) |
+| **Format & FPS** | `16:9` (1920×1080) or `9:16` (1080×1920), `30` or `60` fps |
+| **Duration** | `30 s` short up to `15+ min` lecture (auto-locked to audio duration if audio is uploaded) |
+| **Sound Mode** | `silent` (no audio track) · `narration_only` (clean `-14 LUFS` voice) · `narration_sfx_music` (voice + subtle sidechain-ducked ambient clinical bed at `-14 LUFS`) |
+| **Subtitle Mode** | `off` · `burned_in` · `soft_srt_vtt` · `both` (all medical-glossary-locked) |
+| **Specialty Glossary** | `cardiology` · `neurology` · `surgery` · `anatomy` · `pharmacology` · `pathology` · `radiology` · `internal_medicine` · `all` |
+| **Brand Kit Preset** | `clinical-dark-studio` · `academic-journal-light` · `surgical-high-contrast` · or your custom institutional kit |
+
+---
+
+## 5. Understanding the Two Approval Gates
+
+### Gate 1 — Adaptive Idea Suggestions (Stage 2)
+- **If you did NOT provide a script:** The skill proposes **5–10 postgraduate clinical concepts** with Clinical Question, Target Level, Core Mechanism, Visual Execution Plan, and Clinical Takeaway.
+- **If you ALREADY provided a script or audio:** The skill keeps your medical text intact and proposes **3–5 distinct visual & pedagogical treatments** (e.g., *Mechanism-First Visual Lecture*, *Clinical Case Correlation*, *High-Yield Board Review*, *Anatomical Deep Dive*).
+- Reply with an option number, combine ideas (e.g., *"Use Treatment 1 with Treatment 3's summary table"*), or type **`MORE`** for new ideas.
+
+### Gate 2 — Interactive Text + Image Storyboard Preview (Stage 3)
+Before rendering any final MP4, the skill builds:
+1. **`storyboard.md`** — Clean Markdown scene table (timecodes, narration/on-screen text, visual directives, callouts, citations).
+2. **`storyboard_viewer.html`** — Self-contained interactive HTML viewer showing every scene's **real preview still** alongside narration, clinical objective, and callout badges.
+
+Inside `storyboard_viewer.html`, you can:
+- Switch between **Cards (Image + Text)** and **Compact Table** views.
+- Click scenes on the **Timeline Strip** to jump straight to any segment.
+- Click **Approve Scene** or **Flag Edit** and type scene-specific feedback (e.g., *"Rotate 3D camera to posterior view; change dose to 10 mg daily"*).
+- Click **Copy Approval / Edit Summary** and paste it back into chat.
+
+Only after you explicitly approve the storyboard does `render_orchestrator.py` unlock and build `output/final.mp4`.
+
+---
+
+## 6. Step-by-Step Real-World Examples
+
+### Example 1 — Cardiology Lecture (Script + Audio, 16:9 Motion Graphic)
+
+**Scenario:** A cardiology fellow has recorded a 3-minute narration (`as_hemodynamics.mp3`) with a finished script (`as_script.txt`) and wants a clean widescreen lecture with dry narration and both burned-in and `.srt`/`.vtt` captions.
+
+**Prompt to Antigravity:**
+> Use `med-edu-video-studio` to create a 16:9 30fps `motion_graphic` video from `/work/as_script.txt` and `/work/as_hemodynamics.mp3`. Specialty: cardiology. Sound: `narration_only`. Subtitles: `both`. Brand preset: `academic-journal-light`.
+
+**What happens step by step:**
+1. **Intake:** Initializes `aortic-stenosis-pv-loop/`, normalizes `as_hemodynamics.mp3` → `build/voice.wav`, locks exact duration to the recording, and builds `glossary.json` (78+ cardiology terms locked).
+2. **Gate 1 (Ideas):** Because a script is already provided, Antigravity pitches **4 visual treatments** (e.g., *PV-Loop Progressive Curve Overlay*, *Clinical Case + Echocardiography Correlation*, *Board-Review Differential Table*, *Laplace Law Mathematical Derivation*) and stops. You reply: `1`.
+3. **Gate 2 (Storyboard):** Builds `storyboard.md` + `storyboard_viewer.html` with preview stills for every scene and stops. You inspect, ask to clarify `"Mean Gradient >= 40 mmHg"` in `S03`, approve the updated preview.
+4. **Execution & Delivery:** Renders each scene chunk, builds glossary-locked `output/subtitles.srt` & `.vtt`, masters `output/final.mp4` (`narration_only`, `-14 LUFS`, burned-in captions), passes `deliver_qa.py`, and hands over the files + `clinical_facts.md`.
+
+---
+
+### Example 2 — Surgical 3D Anatomy Short (Topic Only, 9:16 3D Anatomy)
+
+**Scenario:** A surgical educator wants a 60-second vertical 9:16 explainer on the **Critical View of Safety (Triangle of Calot)** using open anatomical 3D meshes in Three.js plus procedural vascular detail, with Gemini TTS narration and subtle ambient sound.
+
+**Prompt to Antigravity:**
+> Using `med-edu-video-studio`, create a 60-second 9:16 vertical `3d_anatomy` video for general surgery residents on the Critical View of Safety in laparoscopic cholecystectomy. Use `open_mesh_threejs` + `procedural_threejs`. Sound: `narration_sfx_music` with Gemini TTS. Subtitles: `burned_in`. Brand: `surgical-high-contrast`.
+
+**What happens step by step:**
+1. **Gate 1 (Ideas):** Since no script was supplied, Antigravity pitches **6 postgraduate surgical concepts** (anatomical variants of the cystic artery, aberrant right hepatic duct hazards, Rouvière's sulcus landmarking, etc.) and stops. You select option `2`.
+2. **Clinical Grounding:** Drafts the 60 s script grounded in SAGES Safe Cholecystectomy guidelines, logs every anatomical landmark and citation in `clinical_facts.md`, and synthesizes narration via `audio_pipeline.py --tts gemini`.
+3. **3D Mesh Staging:** Guides or stages open `.glb` biliary tree meshes (from BodyParts3D / Z-Anatomy / NIH 3D) into `assets/meshes/` and renders fast low-res 3D viewport stills into `build/previews/`.
+4. **Gate 2 (Storyboard):** Displays the 9:16 safe-zone preview frames in `storyboard_viewer.html`. Once approved, renders 3D chunks, mixes `-14 LUFS` ducked ambient bed, burns safe-zone captions (above bottom 280 px), and passes QA.
+
+---
+
+### Example 3 — Silent Radiology Teaching Module (Still Images + Burned-In Captions)
+
+**Scenario:** A pulmonology faculty member wants a **silent** 90-second 16:9 kiosk/LMS module comparing UIP vs NSIP patterns on HRCT using their own de-identified CT plates plus NIH Open-i reference figures.
+
+**Prompt to Antigravity:**
+> Build a 90-second 16:9 `still_image` video with `med-edu-video-studio` comparing UIP vs NSIP HRCT chest patterns for pulmonary fellows. Use my de-identified scans in `/work/hrct_plates/` and fetch open reference figures from NIH Open-i if needed. Sound: `silent`. Subtitles: `burned_in`. Brand: `surgical-high-contrast`.
+
+**Key behaviors in this mode:**
+- `asset_fetch.py --source register` imports your de-identified plates and logs them in `assets_license.md`; `--source openi` searches NIH Open-i for CC/open-access figures with automatic PMID attribution.
+- Because `sound == silent`, scene pacing is budgeted for comfortable postgraduate reading (`160–200 WPM`), and `audio_master.py` outputs a true silent MP4 (`-an`), verified by `deliver_qa.py` (`0 audio streams`).
+- Diagnostic scan aspect ratios are never stretched — images are padded cleanly onto `#07090D` with smooth Ken Burns zoom.
+
+---
+
+### Example 4 — Critical Care B-Roll Video & Post-Render Single-Scene Edit
+
+**Scenario:** You finished a 4-minute `broll_clip` video on **Surviving Sepsis Campaign 1-Hour Bundle**, and after reviewing `output/final.mp4`, a reviewer asks to update the vasopressor target text in **Scene S04** only.
+
+**How single-scene incremental revision works:**
+1. Update only `S04` in `storyboard.json` (e.g., `"Target MAP >= 65 mmHg; start norepinephrine early"`).
+2. Re-run **only Scene S04**:
+   ```bash
+   python3 <skill>/scripts/render_orchestrator.py ./sepsis-bundle --scenes S04
+   python3 <skill>/scripts/subtitle_engine.py ./sepsis-bundle
+   python3 <skill>/scripts/audio_master.py ./sepsis-bundle
+   python3 <skill>/scripts/deliver_qa.py ./sepsis-bundle
+   ```
+3. Scenes `S01`–`S03` and `S05`–`S12` keep their SHA-256 content hashes and are **skipped instantaneously** (`cached/skipped`), cutting turnaround from minutes to seconds!
+
+---
+
+### Example 5 — Creating a Custom Institutional Brand Kit
+
+Create a reusable brand kit for your hospital department or medical YouTube channel once, preview its WCAG contrast score, and apply it to any project:
+
+```bash
+# 1. Create custom kit cloning the dark clinical preset
+python3 <skill>/scripts/brand_kit.py new "Colombo Surgery Grand Rounds" \
+  --base clinical-dark-studio \
+  --institution "Department of Surgery · Postgraduate Teaching" \
+  --accent "#22D3EE" \
+  --accent2 "#F59E0B" \
+  --logo /path/to/department_crest.png
+
+# 2. Generate a visual preview card & check WCAG contrast
+python3 <skill>/scripts/brand_kit.py preview colombo-surgery-grand-rounds \
+  --out ./colombo_brand_preview.png
+
+# 3. Apply to an existing project
+python3 <skill>/scripts/brand_kit.py apply colombo-surgery-grand-rounds ./my-video-project
+```
+
+---
+
+## 7. Direct CLI Usage Reference
+
+Every stage can also be driven manually from the terminal (`<skill>` = skill folder, `<P>` = your project folder):
+
+```bash
+# Initialize project workspace
+python3 <skill>/scripts/project_init.py <P> \
+  --title "Mechanism of SGLT2 Inhibitors in HFrEF" \
+  --mode motion_graphic --aspect 16:9 --fps 30 --duration 120 \
+  --sound narration_sfx_music --subtitles both \
+  --specialty pharmacology --brand clinical-dark-studio
+
+# Build & audit medical spelling glossary
+python3 <skill>/scripts/clinical_glossary.py build <P> --specialty pharmacology --add "empagliflozin"
+python3 <skill>/scripts/clinical_glossary.py audit <P>
+
+# Ingest user audio OR generate TTS OR estimate silent timing
+python3 <skill>/scripts/audio_pipeline.py <P> --audio /path/to/voice.mp3
+python3 <skill>/scripts/audio_pipeline.py <P> --tts gemini --voice Charon
+python3 <skill>/scripts/audio_pipeline.py <P> --estimate-only
+
+# Search/stage open medical assets or register local files
+python3 <skill>/scripts/asset_fetch.py <P> --source openi --query "aortic valve stenosis echocardiography" --limit 5 --download-index 0 --scene S02
+python3 <skill>/scripts/asset_fetch.py <P> --source wikimedia --query "Circle of Willis anatomy" --limit 5
+python3 <skill>/scripts/asset_fetch.py <P> --source nih3d
+python3 <skill>/scripts/asset_fetch.py <P> --source register --kind meshes --file ./heart_cutaway.glb --scene S01
+
+# Build storyboard text + interactive HTML preview (Gate 2)
+python3 <skill>/scripts/storyboard_build.py <P>
+# Unlock Gate 2 after reviewing storyboard_viewer.html:
+python3 <skill>/scripts/storyboard_build.py <P> --approve
+
+# Render scenes incrementally (resumable)
+python3 <skill>/scripts/render_orchestrator.py <P>
+python3 <skill>/scripts/render_orchestrator.py <P> --scenes S03
+
+# Generate glossary-locked subtitles, master final MP4 & run QA gate
+python3 <skill>/scripts/subtitle_engine.py <P>
+python3 <skill>/scripts/audio_master.py <P>
+python3 <skill>/scripts/deliver_qa.py <P>
+```
+
+---
+
+## 8. Troubleshooting & FAQ
+
+- **`BLOCKED (Gate 2): Storyboard has not been approved yet`**
+  - This safety check prevents accidental renders before visual review. Open `<P>/storyboard_viewer.html`, verify every scene, and run `storyboard_build.py <P> --approve`.
+- **Rendering feels slow on a laptop or cloud VM without a GPU**
+  - Check `setup.sh --check`. On CPU-only machines, Remotion automatically sets `REMOTION_GL=swangle`, Three.js uses SwiftShader, and Blender uses Cycles-CPU. For >5 min lectures without a GPU, prefer `motion_graphic` or `still_image` or `open_mesh_threejs` over Blender Cycles.
+- **Medical terms were misspelled in auto-transcribed subtitles**
+  - Add the missing terms to `<P>/glossary.json` via `clinical_glossary.py build <P> --add "YourTerm"` and re-run `subtitle_engine.py <P>` and `audio_master.py <P>`.
+- **Brand kit prints `WARNING: Primary text contrast is below WCAG AA 4.5:1`**
+  - Darken the background or brighten `text_primary` in your brand kit JSON until `deliver_qa.py` reports `>= 4.5:1`.
+- **Where are my finished video files saved?**
+  - Always inside your separate project folder `<P>/output/final.mp4` (plus `<P>/output/subtitles.srt`, `<P>/output/subtitles.vtt`, `<P>/clinical_facts.md`, `<P>/assets_license.md`, and `<P>/build/contact_sheet_final.jpg`), never inside the skill directory.

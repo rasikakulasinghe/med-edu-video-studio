@@ -1,0 +1,17 @@
+{
+  "skill_name": "med-edu-video-studio",
+  "description": "Trigger evaluation cases verifying accurate activation for postgraduate medical educational video creation.",
+  "positive_triggers": [
+    "Create a 3-minute postgraduate cardiology video explaining the pressure-volume loop in severe aortic stenosis with 3D anatomy, subtitles, and my voiceover MP3.",
+    "I have a pharmacology script on SGLT2 inhibitors for internal medicine residents. Make a silent 90-second 16:9 motion graphic video with burned-in subtitles, show me ideas and a storyboard first.",
+    "Build a 9:16 vertical surgical anatomy explainer of the triangle of Calot using Blender/Three.js 3D anatomy and soft SRT captions.",
+    "Turn these de-identified axial CT chest images and my 2-minute audio narration into a postgraduate radiology teaching video.",
+    "Assemble a clinical B-roll medical lecture video on sepsis resuscitation bundles with subtle background sound and medical citations."
+  ],
+  "negative_triggers": [
+    "Edit my Python FastAPI backend to fix a PostgreSQL connection leak.",
+    "Create a viral TikTok gaming montage with meme sound effects.",
+    "Summarize this PubMed PDF paper into a 3-bullet Slack message without making a video.",
+    "Design a React e-commerce checkout page with Stripe integration."
+  ]
+}

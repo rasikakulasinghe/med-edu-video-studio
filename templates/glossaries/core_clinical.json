@@ -1,0 +1,13 @@
+{
+  "specialty": "core_clinical",
+  "terms": [
+    "homeostasis", "pathophysiology", "hemodynamics", "cytokine", "interleukin",
+    "ischemia", "infarction", "apoptosis", "necrosis", "sepsis", "bacteremia",
+    "procalcitonin", "lactate", "anion gap", "osmolality", "hyponatremia",
+    "hyperkalemia", "metabolic acidosis", "respiratory alkalosis", "anaphylaxis",
+    "coagulopathy", "thrombocytopenia", "pancytopenia", "erythropoietin",
+    "pheochromocytoma", "hyperaldosteronism", "hypopituitarism", "thyrotoxicosis",
+    "autoimmune", "immunosuppression", "sensitivity", "specificity", "hazard ratio",
+    "confidence interval", "Kaplan-Meier", "meta-analysis", "randomized controlled trial"
+  ]
+}

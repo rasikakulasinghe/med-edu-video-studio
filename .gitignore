@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Node / Remotion / Three.js
+node_modules/
+npm-debug.log*
+.remotion/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Temporary / Generated preview outputs outside project workspaces
+*.tmp
+*_preview.png
+.env
+.env.*

@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>3D Anatomy Renderer</title>
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; background: #07090d; }
+  canvas { display: block; }
+  #hud {
+    position: fixed; top: 28px; left: 36px; color: #f8fafc;
+    font-family: Inter, sans-serif; pointer-events: none;
+    text-shadow: 0 2px 10px rgba(0,0,0,0.7);
+  }
+  #hud .tag { font-size: 14px; color: #22d3ee; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+  #hud h1 { margin: 4px 0 0 0; font-size: 28px; }
+</style>
+</head>
+<body>
+<div id="hud"><div class="tag" id="hud-tag">3D ANATOMY</div><h1 id="hud-title"></h1></div>
+<script type="module">
+import * as THREE from "./node_modules/three/build/three.module.js";
+import { GLTFLoader } from "./node_modules/three/examples/jsm/loaders/GLTFLoader.js";
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x07090d);
+
+const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.05, 100);
+camera.position.set(0, 0.6, 3.6);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.localClippingEnabled = true;
+document.body.appendChild(renderer.domElement);
+
+// 3-point surgical studio lighting
+scene.add(new THREE.AmbientLight(0xdbeafe, 0.55));
+const key = new THREE.DirectionalLight(0xffffff, 1.35);
+key.position.set(3, 5, 4);
+scene.add(key);
+const rim = new THREE.DirectionalLight(0x22d3ee, 0.75);
+rim.position.set(-4, 2, -3);
+scene.add(rim);
+
+const rootGroup = new THREE.Group();
+scene.add(rootGroup);
+
+const clipPlane = new THREE.Plane(new THREE.Vector3(-1, 0, 0), 2.0);
+let activeModel = null;
+
+function buildProceduralFallback() {
+  // Stylized pulsatile vascular/cellular lumen when no .glb mesh is attached
+  const mat = new THREE.MeshPhysicalMaterial({
+    color: 0xb91c1c,
+    roughness: 0.35,
+    metalness: 0.05,
+    clearcoat: 0.45,
+    clippingPlanes: [clipPlane],
+  });
+  const torus = new THREE.Mesh(new THREE.TorusKnotGeometry(0.75, 0.24, 160, 28), mat);
+  rootGroup.add(torus);
+  activeModel = torus;
+}
+
+window.loadAnatomyScene = async function (config) {
+  document.getElementById("hud-title").textContent = config.title || "3D Anatomical Visualization";
+  document.getElementById("hud-tag").textContent = config.engine || "3D ANATOMY";
+  if (config.meshUrl) {
+    const loader = new GLTFLoader();
+    const gltf = await loader.loadAsync(config.meshUrl);
+    activeModel = gltf.scene;
+    activeModel.traverse((node) => {
+      if (node.isMesh && node.material) {
+        node.material.clippingPlanes = [clipPlane];
+      }
+    });
+    const box = new THREE.Box3().setFromObject(activeModel);
+    const size = box.getSize(new THREE.Vector3()).length() || 1;
+    const center = box.getCenter(new THREE.Vector3());
+    activeModel.position.sub(center);
+    activeModel.scale.setScalar(2.0 / size);
+    rootGroup.add(activeModel);
+  } else {
+    buildProceduralFallback();
+  }
+  window.seekFrame(0, 1);
+};
+
+window.seekFrame = function (frame, totalFrames) {
+  const t = totalFrames > 1 ? frame / (totalFrames - 1) : 0;
+  const angle = -0.35 + t * 0.9;
+  camera.position.set(Math.sin(angle) * 3.4, 0.55, Math.cos(angle) * 3.4);
+  camera.lookAt(0, 0, 0);
+  // Subtle physiological pulsatile motion + progressive cutaway reveal
+  if (activeModel) {
+    const pulse = 1.0 + 0.025 * Math.sin(t * Math.PI * 6);
+    activeModel.scale.setScalar((activeModel.userData.baseScale || 1) * pulse);
+  }
+  clipPlane.constant = 1.6 - t * 1.4;
+  renderer.render(scene, camera);
+};
+</script>
+</body>
+</html>

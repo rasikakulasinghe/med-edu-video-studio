@@ -1,0 +1,12 @@
+{
+  "specialty": "pathology_radiology",
+  "terms": [
+    "immunohistochemistry", "hematoxylin and eosin", "PAS stain", "Ziehl-Neelsen",
+    "dysplasia", "metaplasia", "anaplasia", "carcinoma in situ", "adenocarcinoma",
+    "squamous cell carcinoma", "granuloma", "caseating necrosis", "amyloidosis",
+    "Hounsfield unit", "T1-weighted", "T2-weighted", "FLAIR", "diffusion-weighted imaging",
+    "apparent diffusion coefficient", "gadolinium", "hypodense", "hyperdense",
+    "hyperintense", "hypointense", "echogenic", "anechoic", "ground-glass opacity",
+    "consolidation", "pneumothorax", "pleural effusion", "atelectasis", "mediastinum"
+  ]
+}

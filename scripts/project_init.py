@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""Initialize a new med-edu-video-studio project directory and state machine."""
+
+from __future__ import annotations
+
+import argparse
+import shutil
+import sys
+from pathlib import Path
+
+from common import (
+    find_brand_kit,
+    load_json,
+    save_json,
+    slugify,
+    utc_now,
+    validate_project_basic,
+)
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Initialize a postgraduate medical educational video project."
+    )
+    parser.add_argument("project_dir", help="Target directory for the project workspace.")
+    parser.add_argument("--title", required=True, help="Video title or clinical topic.")
+    parser.add_argument(
+        "--mode",
+        required=True,
+        choices=["motion_graphic", "still_image", "broll_clip", "3d_anatomy"],
+        help="Single visual mode locked for this video.",
+    )
+    parser.add_argument(
+        "--engines",
+        default="",
+        help="Comma-separated 3D engines when mode=3d_anatomy: open_mesh_threejs,procedural_threejs,blender_bpy",
+    )
+    parser.add_argument("--aspect", default="16:9", choices=["16:9", "9:16"])
+    parser.add_argument("--fps", type=int, default=30, choices=[24, 30, 60])
+    parser.add_argument("--duration", type=float, default=90.0, help="Target duration in seconds.")
+    parser.add_argument(
+        "--sound",
+        default="narration_sfx_music",
+        choices=["silent", "narration_only", "narration_sfx_music"],
+    )
+    parser.add_argument(
+        "--tts",
+        default="none",
+        choices=["none", "user_upload", "kokoro", "gemini", "elevenlabs"],
+    )
+    parser.add_argument(
+        "--subtitles",
+        default="both",
+        choices=["off", "burned_in", "soft_srt_vtt", "both"],
+    )
+    parser.add_argument("--specialty", default="internal_medicine", help="Medical specialty tag.")
+    parser.add_argument("--brand", default="clinical-dark-studio", help="Medical Brand Kit ID.")
+    parser.add_argument("--topic", default="", help="Optional raw topic description.")
+    parser.add_argument("--script-file", default="", help="Optional existing script path to copy in.")
+    parser.add_argument("--audio-file", default="", help="Optional existing audio path to register.")
+    parser.add_argument("--no-citations", action="store_true", help="Disable on-screen citation tags.")
+    parser.add_argument("--no-disclaimer", action="store_true", help="Disable educational disclaimer.")
+    return parser.parse_args()
+
+
+def main() -> int:
+    args = parse_args()
+    project_dir = Path(args.project_dir).resolve()
+
+    if args.aspect == "16:9":
+        width, height = 1920, 1080
+    else:
+        width, height = 1080, 1920
+
+    engines_3d: list[str] = []
+    if args.mode == "3d_anatomy":
+        allowed = {"open_mesh_threejs", "procedural_threejs", "blender_bpy"}
+        if args.engines.strip():
+            engines_3d = [e.strip() for e in args.engines.split(",") if e.strip()]
+            invalid = [e for e in engines_3d if e not in allowed]
+            if invalid:
+                print(f"ERROR: Invalid 3D engines: {invalid}. Allowed: {sorted(allowed)}", file=sys.stderr)
+                return 2
+        else:
+            engines_3d = ["open_mesh_threejs", "procedural_threejs"]
+
+    brand_path = find_brand_kit(args.brand)
+    if brand_path is None:
+        print(f"ERROR: Brand kit '{args.brand}' not found. Run brand_kit.py list.", file=sys.stderr)
+        return 2
+
+    for sub in (
+        "assets/stills",
+        "assets/broll",
+        "assets/meshes",
+        "assets/audio",
+        "scenes",
+        "build/previews",
+        "build/chunks",
+        "build/stems",
+        "output",
+    ):
+        (project_dir / sub).mkdir(parents=True, exist_ok=True)
+
+    shutil.copy2(brand_path, project_dir / "brand.json")
+
+    has_script = False
+    if args.script_file:
+        src = Path(args.script_file).resolve()
+        if not src.exists():
+            print(f"ERROR: Script file not found: {src}", file=sys.stderr)
+            return 2
+        shutil.copy2(src, project_dir / "script.txt")
+        has_script = True
+    elif not (project_dir / "script.txt").exists():
+        (project_dir / "script.txt").write_text("", encoding="utf-8")
+
+    source_audio: list[str] = []
+    has_audio = False
+    if args.audio_file:
+        src_audio = Path(args.audio_file).resolve()
+        if not src_audio.exists():
+            print(f"ERROR: Audio file not found: {src_audio}", file=sys.stderr)
+            return 2
+        dst_audio = project_dir / "assets" / "audio" / src_audio.name
+        shutil.copy2(src_audio, dst_audio)
+        source_audio.append(str(dst_audio.relative_to(project_dir)))
+        has_audio = True
+
+    now = utc_now()
+    project = {
+        "schema_version": "1.0.0",
+        "project_id": slugify(project_dir.name),
+        "title": args.title,
+        "created_at": now,
+        "updated_at": now,
+        "stage": "initialized",
+        "intake": {
+            "has_script": has_script,
+            "has_audio": has_audio,
+            "source_audio_files": source_audio,
+            "topic": args.topic or args.title,
+            "target_level": "postgraduate",
+        },
+        "video": {
+            "mode": args.mode,
+            "engines_3d": engines_3d,
+            "aspect_ratio": args.aspect,
+            "width": width,
+            "height": height,
+            "fps": args.fps,
+            "target_duration_sec": args.duration,
+            "measured_duration_sec": None,
+        },
+        "audio": {
+            "sound_mode": args.sound,
+            "tts_provider": "user_upload" if has_audio else args.tts,
+            "voice_id": "",
+            "target_lufs": -14.0,
+            "voice_wav": None,
+            "words_json": None,
+        },
+        "subtitles": {
+            "mode": args.subtitles,
+            "glossary_lock": True,
+            "max_chars_per_line": 42 if args.aspect == "16:9" else 28,
+            "max_lines": 2,
+        },
+        "clinical": {
+            "specialty": args.specialty,
+            "accuracy_policy": "user_first_with_evidence_fallback",
+            "show_on_screen_citations": not args.no_citations,
+            "show_medical_disclaimer": not args.no_disclaimer,
+            "terminology_standard": "Terminologia Anatomica / INN",
+        },
+        "brand_kit": args.brand,
+        "gates": {
+            "idea_approved": False,
+            "selected_idea_title": None,
+            "selected_treatment": None,
+            "storyboard_approved": False,
+            "storyboard_approved_at": None,
+        },
+        "scenes": [],
+    }
+
+    errors = validate_project_basic(project)
+    if errors:
+        for err in errors:
+            print(f"VALIDATION ERROR: {err}", file=sys.stderr)
+        return 1
+
+    save_json(project_dir / "project.json", project)
+
+    facts_file = project_dir / "clinical_facts.md"
+    if not facts_file.exists():
+        facts_file.write_text(
+            f"# Clinical Facts & Provenance Log — {args.title}\n\n"
+            f"- **Specialty:** `{args.specialty}`\n"
+            f"- **Policy:** User-provided medical content is primary truth; supplemental claims must include verifiable sources (PubMed PMID/DOI, guideline body, or Terminologia Anatomica).\n\n"
+            f"| Claim ID | Claim / Mechanism / Value | Origin (`user_script` / `supplemental`) | Verification Source | Status |\n"
+            f"| :--- | :--- | :--- | :--- | :--- |\n",
+            encoding="utf-8",
+        )
+
+    license_file = project_dir / "assets_license.md"
+    if not license_file.exists():
+        license_file.write_text(
+            f"# Visual & Audio Asset Attribution Log — {args.title}\n\n"
+            f"| Scene | Asset File | Provider / Repository | License | Attribution |\n"
+            f"| :--- | :--- | :--- | :--- | :--- |\n",
+            encoding="utf-8",
+        )
+
+    brand_data = load_json(project_dir / "brand.json")
+    print(f"Initialized project: {project_dir}")
+    print(f"  Title     : {project['title']}")
+    print(f"  Mode      : {args.mode}" + (f" ({', '.join(engines_3d)})" if engines_3d else ""))
+    print(f"  Format    : {args.aspect} ({width}x{height} @ {args.fps} fps), target {args.duration}s")
+    print(f"  Audio     : {args.sound} | Subtitles: {args.subtitles}")
+    print(f"  Brand Kit : {brand_data['name']} ({args.brand})")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

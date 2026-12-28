@@ -1,0 +1,40 @@
+{
+  "id": "academic-journal-light",
+  "name": "Academic Journal Light",
+  "description": "Clean publication-grade off-white editorial palette inspired by NEJM/Lancet figures with colorblind-safe Okabe-Ito data accents.",
+  "institution_name": "Academic Medical Series",
+  "logo_path": null,
+  "palette": {
+    "background": "#F8FAFC",
+    "surface": "#FFFFFF",
+    "surface_alt": "#EEF2F6",
+    "text_primary": "#0F172A",
+    "text_secondary": "#334155",
+    "accent_primary": "#0072B2",
+    "accent_secondary": "#D55E00",
+    "clinical_alert": "#B91C1C",
+    "clinical_positive": "#009E73",
+    "grid_line": "#CBD5E1",
+    "data_series": ["#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9"]
+  },
+  "typography": {
+    "display_font": "Source Serif 4",
+    "body_font": "Inter",
+    "mono_font": "JetBrains Mono",
+    "title_weight": 700,
+    "body_weight": 400
+  },
+  "layout": {
+    "safe_margin_16_9_px": 72,
+    "safe_margin_9_16_top_px": 220,
+    "safe_margin_9_16_bottom_px": 280,
+    "safe_margin_9_16_side_px": 64,
+    "caption_bg_rgba": "rgba(15, 23, 42, 0.88)",
+    "lower_third_style": "journal_rule"
+  },
+  "end_card": {
+    "show_citations": true,
+    "show_disclaimer": true,
+    "disclaimer_text": "Educational summary for clinicians and trainees. Consult primary literature and institutional protocols for patient care."
+  }
+}

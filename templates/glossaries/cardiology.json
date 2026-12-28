@@ -1,0 +1,14 @@
+{
+  "specialty": "cardiology",
+  "terms": [
+    "myocardium", "endocardium", "pericardium", "epicardium", "sinoatrial node",
+    "atrioventricular node", "bundle of His", "Purkinje fibers", "left anterior descending artery",
+    "circumflex artery", "right coronary artery", "aortic stenosis", "mitral regurgitation",
+    "tricuspid", "pulmonary hypertension", "ventricular tachycardia", "atrial fibrillation",
+    "torsades de pointes", "Brugada syndrome", "Wolff-Parkinson-White", "ejection fraction",
+    "HFrEF", "HFpEF", "NT-proBNP", "troponin I", "troponin T", "Frank-Starling",
+    "afterload", "preload", "inotropy", "chronotropy", "dromotropy", "diastole", "systole",
+    "repolarization", "depolarization", "ST-elevation myocardial infarction", "NSTEMI",
+    "percutaneous coronary intervention", "echocardiography", "tamponade"
+  ]
+}

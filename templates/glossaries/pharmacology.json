@@ -1,0 +1,13 @@
+{
+  "specialty": "pharmacology",
+  "terms": [
+    "pharmacokinetics", "pharmacodynamics", "bioavailability", "volume of distribution",
+    "first-pass metabolism", "cytochrome P450", "CYP3A4", "CYP2D6", "half-life",
+    "therapeutic index", "EC50", "IC50", "competitive antagonist", "allosteric modulator",
+    "dapagliflozin", "empagliflozin", "sacubitril-valsartan", "semaglutide", "tirzepatide",
+    "apixaban", "rivaroxaban", "dabigatran", "enoxaparin", "unfractionated heparin",
+    "norepinephrine", "epinephrine", "vasopressin", "dobutamine", "milrinone",
+    "amiodarone", "adenosine", "piperacillin-tazobactam", "meropenem", "vancomycin",
+    "linezolid", "pembrolizumab", "rituximab", "adalimumab", "tacrolimus", "mycophenolate"
+  ]
+}

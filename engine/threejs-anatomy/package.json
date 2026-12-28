@@ -1,0 +1,10 @@
+{
+  "name": "med-edu-threejs-anatomy",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "playwright": "^1.48.0",
+    "three": "^0.170.0"
+  }
+}

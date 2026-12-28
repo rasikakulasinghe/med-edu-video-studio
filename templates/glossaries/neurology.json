@@ -1,0 +1,13 @@
+{
+  "specialty": "neurology",
+  "terms": [
+    "substantia nigra", "basal ganglia", "corpus callosum", "hippocampus", "amygdala",
+    "thalamus", "hypothalamus", "cerebellum", "medulla oblongata", "pons", "midbrain",
+    "corticospinal tract", "spinothalamic tract", "dorsal column-medial lemniscus",
+    "circle of Willis", "middle cerebral artery", "basilar artery", "subarachnoid hemorrhage",
+    "epidural hematoma", "subdural hematoma", "glioblastoma", "oligodendrocyte", "astrocyte",
+    "microglia", "myelin sheath", "node of Ranvier", "acetylcholine", "dopamine",
+    "glutamate", "GABA", "NMDA receptor", "Guillain-Barré syndrome", "myasthenia gravis",
+    "multiple sclerosis", "status epilepticus", "Wernicke encephalopathy", "Wallenberg syndrome"
+  ]
+}

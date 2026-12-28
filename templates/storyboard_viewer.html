@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Medical Storyboard Preview — __TITLE__</title>
+<style>
+  :root {
+    --bg: #0b1220;
+    --surface: #131f33;
+    --surface-alt: #1b2b45;
+    --border: #263652;
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --accent2: #f59e0b;
+    --ok: #34d399;
+    --warn: #f87171;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.5;
+  }
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    background: rgba(11, 18, 32, 0.94);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border);
+    padding: 16px 24px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .title-block h1 { margin: 0 0 6px 0; font-size: 1.25rem; font-weight: 700; }
+  .meta-row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .pill {
+    font-size: 0.76rem;
+    font-weight: 600;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: var(--surface-alt);
+    border: 1px solid var(--border);
+    color: var(--text);
+  }
+  .pill.accent { border-color: var(--accent); color: var(--accent); }
+  .pill.warn { border-color: var(--accent2); color: var(--accent2); }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button {
+    cursor: pointer;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    padding: 7px 13px;
+    border-radius: 8px;
+    font-size: 0.82rem;
+    font-weight: 600;
+    transition: background 0.15s, border-color 0.15s;
+  }
+  button:hover { background: var(--surface-alt); border-color: var(--accent); }
+  button.active { background: var(--accent); color: #06101d; border-color: var(--accent); }
+  button.primary { background: var(--ok); color: #052016; border-color: var(--ok); }
+  main { max-width: 1360px; margin: 0 auto; padding: 24px; }
+  .timeline-bar {
+    display: flex;
+    gap: 4px;
+    margin-bottom: 22px;
+    background: var(--surface);
+    padding: 10px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    overflow-x: auto;
+  }
+  .t-seg {
+    min-width: 72px;
+    padding: 6px 8px;
+    border-radius: 7px;
+    background: var(--surface-alt);
+    border: 1px solid var(--border);
+    font-size: 0.74rem;
+    cursor: pointer;
+  }
+  .t-seg:hover { border-color: var(--accent); }
+  .t-seg.approved { border-color: var(--ok); }
+  .t-seg.revise { border-color: var(--warn); }
+  .cards { display: flex; flex-direction: column; gap: 20px; }
+  .scene-card {
+    display: grid;
+    grid-template-columns: minmax(300px, 460px) 1fr;
+    gap: 20px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 18px;
+  }
+  @media (max-width: 900px) { .scene-card { grid-template-columns: 1fr; } }
+  .scene-card.approved { border-color: rgba(52, 211, 153, 0.55); }
+  .scene-card.revise { border-color: rgba(248, 113, 113, 0.75); }
+  .preview-wrap {
+    background: #050912;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 220px;
+    position: relative;
+  }
+  .preview-wrap img { width: 100%; height: auto; display: block; object-fit: contain; max-height: 420px; }
+  .time-badge {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    background: rgba(5, 9, 18, 0.82);
+    color: var(--accent);
+    padding: 3px 9px;
+    border-radius: 6px;
+    font-size: 0.76rem;
+    font-weight: 700;
+    border: 1px solid rgba(56, 189, 248, 0.4);
+  }
+  .scene-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 10px; }
+  .scene-head h2 { margin: 0; font-size: 1.05rem; }
+  .field { margin-bottom: 10px; }
+  .label { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 700; margin-bottom: 3px; }
+  .box {
+    background: var(--surface-alt);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 11px;
+    font-size: 0.88rem;
+  }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+  .chip {
+    background: rgba(56, 189, 248, 0.12);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    color: var(--accent);
+    font-size: 0.75rem;
+    padding: 2px 8px;
+    border-radius: 6px;
+  }
+  .review-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px dashed var(--border);
+  }
+  .note-input {
+    flex: 1;
+    min-width: 220px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 7px;
+    padding: 6px 10px;
+    font-size: 0.82rem;
+  }
+  table.compact {
+    width: 100%;
+    border-collapse: collapse;
+    background: var(--surface);
+    border-radius: 12px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+  }
+  table.compact th, table.compact td {
+    text-align: left;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+    font-size: 0.84rem;
+  }
+  table.compact th { background: var(--surface-alt); color: var(--accent); font-size: 0.75rem; text-transform: uppercase; }
+  table.compact img { width: 150px; border-radius: 6px; border: 1px solid var(--border); }
+  .hidden { display: none; }
+  #toast {
+    position: fixed;
+    bottom: 20px;
+    right: 20px;
+    background: var(--ok);
+    color: #052016;
+    font-weight: 700;
+    padding: 10px 16px;
+    border-radius: 9px;
+    opacity: 0;
+    transition: opacity 0.2s;
+    pointer-events: none;
+  }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<header>
+  <div class="title-block">
+    <h1 id="proj-title">Medical Storyboard Preview</h1>
+    <div class="meta-row" id="meta-pills"></div>
+  </div>
+  <div class="controls">
+    <button id="btn-cards" class="active" onclick="setView('cards')">Cards (Image + Text)</button>
+    <button id="btn-table" onclick="setView('table')">Compact Table</button>
+    <button class="primary" onclick="copyReviewSummary()">Copy Approval / Edit Summary</button>
+  </div>
+</header>
+<main>
+  <div class="timeline-bar" id="timeline"></div>
+  <div id="view-cards" class="cards"></div>
+  <div id="view-table" class="hidden"></div>
+</main>
+<div id="toast">Copied review summary to clipboard</div>
+
+<script>
+const STORYBOARD = __STORYBOARD_JSON__;
+const reviewState = {};
+
+function fmtTime(sec) {
+  const m = Math.floor(sec / 60);
+  const s = (sec % 60).toFixed(1).padStart(4, "0");
+  return `${m}:${s}`;
+}
+
+function showToast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  setTimeout(() => el.classList.remove("show"), 2200);
+}
+
+function setStatus(sceneId, status) {
+  reviewState[sceneId] = reviewState[sceneId] || { status: "pending", note: "" };
+  reviewState[sceneId].status = status;
+  renderAll();
+}
+
+function setNote(sceneId, note) {
+  reviewState[sceneId] = reviewState[sceneId] || { status: "pending", note: "" };
+  reviewState[sceneId].note = note;
+  if (note.trim() && reviewState[sceneId].status === "pending") {
+    reviewState[sceneId].status = "revise";
+  }
+}
+
+function setView(mode) {
+  document.getElementById("view-cards").classList.toggle("hidden", mode !== "cards");
+  document.getElementById("view-table").classList.toggle("hidden", mode !== "table");
+  document.getElementById("btn-cards").classList.toggle("active", mode === "cards");
+  document.getElementById("btn-table").classList.toggle("active", mode === "table");
+}
+
+function copyReviewSummary() {
+  const lines = [`Storyboard Review — ${STORYBOARD.title}`];
+  let revisions = 0;
+  for (const sc of STORYBOARD.scenes) {
+    const st = reviewState[sc.scene_id] || { status: "approved", note: "" };
+    if (st.status === "revise" || st.note.trim()) {
+      revisions++;
+      lines.push(`- [EDIT] ${sc.scene_id} (${sc.title}): ${st.note || "Needs revision"}`);
+    } else {
+      lines.push(`- [OK] ${sc.scene_id} (${sc.title})`);
+    }
+  }
+  lines.push(revisions === 0 ? "\nDecision: APPROVED — proceed to final MP4 render." : `\nDecision: ${revisions} scene(s) need edits before final render.`);
+  navigator.clipboard.writeText(lines.join("\n")).then(() => showToast("Copied review summary to clipboard"));
+}
+
+function renderHeader() {
+  document.getElementById("proj-title").textContent = STORYBOARD.title;
+  const v = STORYBOARD.video;
+  const pills = [
+    { text: `Mode: ${v.mode}`, cls: "accent" },
+    ...(v.engines_3d && v.engines_3d.length ? [{ text: `3D: ${v.engines_3d.join(" + ")}`, cls: "accent" }] : []),
+    { text: `${v.aspect_ratio} · ${v.width}×${v.height} @ ${v.fps}fps`, cls: "" },
+    { text: `Total: ${fmtTime(STORYBOARD.total_duration_sec)} (${STORYBOARD.scenes.length} scenes)`, cls: "" },
+    { text: `Sound: ${STORYBOARD.audio.sound_mode}`, cls: "" },
+    { text: `Subtitles: ${STORYBOARD.subtitles.mode}`, cls: "" },
+    { text: `Specialty: ${STORYBOARD.clinical.specialty}`, cls: "warn" },
+    { text: `Brand: ${STORYBOARD.brand_kit}`, cls: "" },
+  ];
+  document.getElementById("meta-pills").innerHTML = pills
+    .map(p => `<span class="pill ${p.cls}">${p.text}</span>`).join("");
+}
+
+function renderAll() {
+  renderHeader();
+  const total = Math.max(1, STORYBOARD.total_duration_sec);
+  document.getElementById("timeline").innerHTML = STORYBOARD.scenes.map(sc => {
+    const st = (reviewState[sc.scene_id] || {}).status || "pending";
+    const pct = Math.max(8, Math.round((sc.duration_sec / total) * 100));
+    return `<div class="t-seg ${st}" style="flex:${pct}" onclick="document.getElementById('card-${sc.scene_id}').scrollIntoView({behavior:'smooth'})">
+      <strong>${sc.scene_id}</strong> · ${sc.duration_sec}s<br/>
+      <span style="color:var(--muted)">${sc.title.slice(0, 22)}</span>
+    </div>`;
+  }).join("");
+
+  document.getElementById("view-cards").innerHTML = STORYBOARD.scenes.map(sc => {
+    const st = reviewState[sc.scene_id] || { status: "pending", note: "" };
+    const callouts = (sc.callouts || []).map(c => `<span class="chip">${c}</span>`).join("");
+    const imgHtml = sc.preview_data_uri
+      ? `<img src="${sc.preview_data_uri}" alt="Preview ${sc.scene_id}" />`
+      : `<div style="padding:30px;color:var(--muted)">No preview image generated yet</div>`;
+    return `<article class="scene-card ${st.status}" id="card-${sc.scene_id}">
+      <div class="preview-wrap">
+        <span class="time-badge">${sc.scene_id} · ${fmtTime(sc.start_sec)} – ${fmtTime(sc.start_sec + sc.duration_sec)} (${sc.duration_sec}s)</span>
+        ${imgHtml}
+      </div>
+      <div>
+        <div class="scene-head">
+          <h2>${sc.title}${sc.chapter ? ` <span style="color:var(--muted);font-weight:400">· ${sc.chapter}</span>` : ""}</h2>
+          ${sc.citation_tag ? `<span class="pill warn">${sc.citation_tag}</span>` : ""}
+        </div>
+        <div class="field"><div class="label">Narration / On-Screen Script</div><div class="box">${sc.narration || sc.on_screen_text || "—"}</div></div>
+        <div class="field"><div class="label">Clinical Teaching Objective</div><div class="box">${sc.clinical_teaching_point || "—"}</div></div>
+        <div class="field"><div class="label">Visual Directive (${sc.engine_override || STORYBOARD.video.mode})</div><div class="box">${sc.visual_directive}</div></div>
+        ${callouts ? `<div class="field"><div class="label">Anatomical / Clinical Callouts</div><div class="chips">${callouts}</div></div>` : ""}
+        <div class="review-bar">
+          <button class="${st.status === 'approved' ? 'primary' : ''}" onclick="setStatus('${sc.scene_id}','approved')">Approve Scene</button>
+          <button class="${st.status === 'revise' ? 'active' : ''}" onclick="setStatus('${sc.scene_id}','revise')">Flag Edit</button>
+          <input class="note-input" placeholder="Optional edit note for ${sc.scene_id} (e.g., rotate 3D camera, fix dose)..." value="${(st.note || '').replace(/"/g, '&quot;')}" onchange="setNote('${sc.scene_id}', this.value)" />
+        </div>
+      </div>
+    </article>`;
+  }).join("");
+
+  document.getElementById("view-table").innerHTML = `<table class="compact">
+    <thead><tr><th>Scene</th><th>Preview</th><th>Timing</th><th>Narration / Subtitles</th><th>Visual Directive & Callouts</th><th>Citation</th></tr></thead>
+    <tbody>${STORYBOARD.scenes.map(sc => `<tr>
+      <td><strong>${sc.scene_id}</strong><br/>${sc.title}</td>
+      <td>${sc.preview_data_uri ? `<img src="${sc.preview_data_uri}" alt="${sc.scene_id}" />` : "—"}</td>
+      <td>${fmtTime(sc.start_sec)}–${fmtTime(sc.start_sec + sc.duration_sec)}<br/>(${sc.duration_sec}s)</td>
+      <td>${sc.narration || sc.on_screen_text || "—"}</td>
+      <td>${sc.visual_directive}<br/><em>${(sc.callouts || []).join(" · ")}</em></td>
+      <td>${sc.citation_tag || "—"}</td>
+    </tr>`).join("")}</tbody></table>`;
+}
+
+renderAll();
+</script>
+</body>
+</html>

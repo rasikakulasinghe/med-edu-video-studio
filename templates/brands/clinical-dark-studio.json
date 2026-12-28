@@ -1,0 +1,40 @@
+{
+  "id": "clinical-dark-studio",
+  "name": "Clinical Dark Studio",
+  "description": "Deep slate-navy studio palette optimized for postgraduate medical lectures, pathophysiology diagrams, and low-glare classroom projection.",
+  "institution_name": "Postgraduate Medical Education",
+  "logo_path": null,
+  "palette": {
+    "background": "#0B1220",
+    "surface": "#131F33",
+    "surface_alt": "#1B2B45",
+    "text_primary": "#F1F5F9",
+    "text_secondary": "#CBD5E1",
+    "accent_primary": "#38BDF8",
+    "accent_secondary": "#F59E0B",
+    "clinical_alert": "#F87171",
+    "clinical_positive": "#34D399",
+    "grid_line": "#1E293B",
+    "data_series": ["#38BDF8", "#F59E0B", "#34D399", "#C084FC", "#FB7185", "#94A3B8"]
+  },
+  "typography": {
+    "display_font": "Inter",
+    "body_font": "Inter",
+    "mono_font": "JetBrains Mono",
+    "title_weight": 700,
+    "body_weight": 400
+  },
+  "layout": {
+    "safe_margin_16_9_px": 72,
+    "safe_margin_9_16_top_px": 220,
+    "safe_margin_9_16_bottom_px": 280,
+    "safe_margin_9_16_side_px": 64,
+    "caption_bg_rgba": "rgba(11, 18, 32, 0.84)",
+    "lower_third_style": "clinical_bar"
+  },
+  "end_card": {
+    "show_citations": true,
+    "show_disclaimer": true,
+    "disclaimer_text": "For postgraduate medical education only. Verify current local guidelines and drug dosing before clinical application."
+  }
+}

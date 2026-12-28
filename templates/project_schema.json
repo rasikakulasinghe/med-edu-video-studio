@@ -1,0 +1,162 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MedEduVideoStudioProject",
+  "description": "Scene-level state machine schema for med-edu-video-studio projects.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "project_id",
+    "title",
+    "stage",
+    "video",
+    "audio",
+    "subtitles",
+    "clinical",
+    "brand_kit",
+    "gates",
+    "scenes"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0.0" },
+    "project_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$" },
+    "title": { "type": "string", "minLength": 1 },
+    "created_at": { "type": "string" },
+    "updated_at": { "type": "string" },
+    "stage": {
+      "type": "string",
+      "enum": [
+        "initialized",
+        "ideas_pitched",
+        "idea_selected",
+        "storyboard_ready",
+        "storyboard_approved",
+        "rendering",
+        "rendered",
+        "mastered",
+        "qa_passed"
+      ]
+    },
+    "intake": {
+      "type": "object",
+      "properties": {
+        "has_script": { "type": "boolean" },
+        "has_audio": { "type": "boolean" },
+        "source_audio_files": { "type": "array", "items": { "type": "string" } },
+        "topic": { "type": "string" },
+        "target_level": { "type": "string", "default": "postgraduate" }
+      }
+    },
+    "video": {
+      "type": "object",
+      "required": ["mode", "aspect_ratio", "width", "height", "fps", "target_duration_sec"],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["motion_graphic", "still_image", "broll_clip", "3d_anatomy"]
+        },
+        "engines_3d": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["open_mesh_threejs", "procedural_threejs", "blender_bpy"]
+          }
+        },
+        "aspect_ratio": { "type": "string", "enum": ["16:9", "9:16"] },
+        "width": { "type": "integer", "minimum": 480 },
+        "height": { "type": "integer", "minimum": 480 },
+        "fps": { "type": "integer", "enum": [24, 30, 60] },
+        "target_duration_sec": { "type": "number", "minimum": 5, "maximum": 3600 },
+        "measured_duration_sec": { "type": ["number", "null"] }
+      }
+    },
+    "audio": {
+      "type": "object",
+      "required": ["sound_mode"],
+      "properties": {
+        "sound_mode": {
+          "type": "string",
+          "enum": ["silent", "narration_only", "narration_sfx_music"]
+        },
+        "tts_provider": {
+          "type": "string",
+          "enum": ["none", "user_upload", "kokoro", "gemini", "elevenlabs"]
+        },
+        "voice_id": { "type": "string" },
+        "target_lufs": { "type": "number", "default": -14.0 },
+        "voice_wav": { "type": ["string", "null"] },
+        "words_json": { "type": ["string", "null"] }
+      }
+    },
+    "subtitles": {
+      "type": "object",
+      "required": ["mode"],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["off", "burned_in", "soft_srt_vtt", "both"]
+        },
+        "glossary_lock": { "type": "boolean", "default": true },
+        "max_chars_per_line": { "type": "integer", "default": 42 },
+        "max_lines": { "type": "integer", "default": 2 }
+      }
+    },
+    "clinical": {
+      "type": "object",
+      "required": ["specialty", "accuracy_policy"],
+      "properties": {
+        "specialty": { "type": "string" },
+        "accuracy_policy": {
+          "type": "string",
+          "const": "user_first_with_evidence_fallback"
+        },
+        "show_on_screen_citations": { "type": "boolean", "default": true },
+        "show_medical_disclaimer": { "type": "boolean", "default": true },
+        "terminology_standard": { "type": "string", "default": "Terminologia Anatomica / INN" }
+      }
+    },
+    "brand_kit": { "type": "string" },
+    "gates": {
+      "type": "object",
+      "required": ["idea_approved", "storyboard_approved"],
+      "properties": {
+        "idea_approved": { "type": "boolean" },
+        "selected_idea_title": { "type": ["string", "null"] },
+        "selected_treatment": { "type": ["string", "null"] },
+        "storyboard_approved": { "type": "boolean" },
+        "storyboard_approved_at": { "type": ["string", "null"] }
+      }
+    },
+    "scenes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["scene_id", "title", "start_sec", "duration_sec", "visual_directive"],
+        "properties": {
+          "scene_id": { "type": "string", "pattern": "^S[0-9]{2,3}$" },
+          "chapter": { "type": "string" },
+          "title": { "type": "string" },
+          "start_sec": { "type": "number", "minimum": 0 },
+          "duration_sec": { "type": "number", "minimum": 1 },
+          "narration": { "type": "string" },
+          "on_screen_text": { "type": "string" },
+          "subtitle_text": { "type": "string" },
+          "clinical_teaching_point": { "type": "string" },
+          "visual_directive": { "type": "string" },
+          "engine_override": { "type": ["string", "null"] },
+          "asset_path": { "type": ["string", "null"] },
+          "asset_source": { "type": "string" },
+          "callouts": { "type": "array", "items": { "type": "string" } },
+          "citation_tag": { "type": ["string", "null"] },
+          "preview_image": { "type": ["string", "null"] },
+          "content_hash": { "type": ["string", "null"] },
+          "render_status": {
+            "type": "string",
+            "enum": ["pending", "previewed", "rendered", "failed"],
+            "default": "pending"
+          },
+          "chunk_path": { "type": ["string", "null"] }
+        }
+      }
+    }
+  }
+}
