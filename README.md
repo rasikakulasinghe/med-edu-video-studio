@@ -1,4 +1,4 @@
-# `med-edu-video-studio` (`v0.1.0`) — Postgraduate Medical Educational Video Skill
+# `med-edu-video-studio` — Medical Educational Video Skill
 
 An Antigravity / Open Agent Skill for producing accurate, publication-grade medical educational videos up to postgraduate level (MD, MBBS, MRCP, USMLE Step 2/3, surgical fellowship, and CME).
 
