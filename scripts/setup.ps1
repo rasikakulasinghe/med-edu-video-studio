@@ -29,8 +29,8 @@ $MissingCore = $false
 if (-not (Test-Tool "python" @("python", "python3"))) { $MissingCore = $true }
 if (-not (Test-Tool "ffmpeg" @("ffmpeg"))) { $MissingCore = $true }
 if (-not (Test-Tool "ffprobe" @("ffprobe"))) { $MissingCore = $true }
-if (-not (Test-Tool "node" @("node"))) { $MissingCore = $true }
-if (-not (Test-Tool "npm" @("npm"))) { $MissingCore = $true }
+Test-Tool "node (optional)" @("node") | Out-Null
+Test-Tool "npm (optional)" @("npm") | Out-Null
 Test-Tool "chrome/edge" @("chrome", "msedge") | Out-Null
 Test-Tool "blender (3D)" @("blender") | Out-Null
 

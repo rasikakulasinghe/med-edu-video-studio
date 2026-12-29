@@ -313,20 +313,45 @@ function buildProceduralAnatomy(presetName) {
 
 window.loadAnatomyScene = async function (config) {
   while (rootGroup.children.length > 0) {
-    rootGroup.remove(rootGroup.children[0]);
+    const child = rootGroup.children[0];
+    child.traverse((n) => {
+      if (n.geometry) n.geometry.dispose();
+      if (n.material) {
+        const mats = Array.isArray(n.material) ? n.material : [n.material];
+        mats.forEach((m) => m.dispose());
+      }
+    });
+    rootGroup.remove(child);
   }
   activeModel = null;
 
+  if (config.bgColor) {
+    scene.background = new THREE.Color(config.bgColor);
+    document.body.style.background = config.bgColor;
+  }
+  if (config.accentColor) {
+    document.getElementById("hud-tag").style.color = config.accentColor;
+  }
+  if (config.textColor) {
+    document.getElementById("hud").style.color = config.textColor;
+  }
+
   document.getElementById("hud-title").textContent = config.title || "3D Anatomical Visualization";
   const tagParts = [config.engine || "3D ANATOMY"];
-  if (!config.meshUrl && config.preset) {
+  if (!config.meshUrl && !config.meshBase64 && config.preset) {
     tagParts.push(`PRESET: ${String(config.preset).toUpperCase()}`);
   }
   document.getElementById("hud-tag").textContent = tagParts.join(" · ");
 
-  if (config.meshUrl) {
+  if (config.meshBase64 || config.meshUrl) {
     const loader = new GLTFLoader();
-    const gltf = await loader.loadAsync(config.meshUrl);
+    let gltf;
+    if (config.meshBase64) {
+      const bin = Uint8Array.from(atob(config.meshBase64), (c) => c.charCodeAt(0));
+      gltf = await loader.parseAsync(bin.buffer, "");
+    } else {
+      gltf = await loader.loadAsync(config.meshUrl);
+    }
     const loadedScene = gltf.scene;
     loadedScene.traverse((node) => {
       if (node.isMesh && node.material) {

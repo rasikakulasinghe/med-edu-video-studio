@@ -1,11 +1,11 @@
 # Rendering, Resumability & Final QA Gate Reference
 
-## 1. Scene-Level Resumability & Incremental Re-Renders
+## 1. Resumable Scene Caching & Single-Scene Revisions
 
-Every scene in `storyboard.json` and `project.json` carries a deterministic 16-char SHA-256 `content_hash` computed from its visual directive, duration, callouts, asset file mtime/size, aspect ratio, fps, mode, and brand kit.
+Each scene tracks `content_hash` and `rendered_hash` (16-char SHA-256 over visual directive, chapter, duration, callouts, `brand.json`, `asset_path` mtime/size, resolution, fps, and mode).
 
-- **Long-form safety (up to 15+ min lectures):** `render_orchestrator.py` writes `build/chunks/S01.mp4`, `S02.mp4`, … and updates `project.json` after each scene. If a long render stops at Scene 14, re-running `render_orchestrator.py <P>` skips Scenes 1–13 automatically.
-- **Single-scene revisions:** After a clinician asks to revise one scene (e.g., fix a drug dose or 3D camera angle in `S04`), edit only `S04` in `storyboard.json` and run:
+- **Crash resumability:** `render_orchestrator.py` renders `build/chunks/S01.mp4`, `S02.mp4`, … and persists state after each scene. Re-running skips unchanged rendered chunks automatically.
+- **Post-render edit:** Update affected scene(s) in `storyboard.json`, then run:
   ```bash
   python3 <skill>/scripts/render_orchestrator.py <P> --scenes S04
   python3 <skill>/scripts/subtitle_engine.py <P>
@@ -13,20 +13,20 @@ Every scene in `storyboard.json` and `project.json` carries a deterministic 16-c
   python3 <skill>/scripts/deliver_qa.py <P>
   ```
 
-## 2. Cross-Platform Hardware Fallbacks
+## 2. Automatic Hardware Fallbacks
 
-| Engine | GPU Available | CPU-Only Fallback |
+| Engine | GPU | CPU Fallback |
 | :--- | :--- | :--- |
-| Remotion (`motion_graphic`) | Hardware WebGL | `REMOTION_GL=swangle` (auto-set) or deterministic Pillow + FFmpeg fallback |
-| Three.js (`3d_anatomy`) | Headless Chrome ANGLE GPU | SwiftShader (`--use-angle=swiftshader`) |
-| Blender (`blender_bpy`) | CUDA / Metal / EEVEE | Cycles-CPU (`32` samples) — always warn user before >3 min renders |
+| Remotion (`motion_graphic`) | Hardware WebGL | `REMOTION_GL=swangle` (auto-set) or Pillow + FFmpeg motion card |
+| Three.js (`3d_anatomy`) | Headless Chrome ANGLE | SwiftShader (`--use-angle=swiftshader`) |
+| Blender (`blender_bpy`) | CUDA / Metal / EEVEE | Headless Cycles-CPU (`16` preview / `32` final samples) — warn before >3 min renders |
 
-## 3. Mandatory Pre-Delivery QA Checklist
+## 3. Automated QA Gate (`deliver_qa.py`)
 
-Run `python3 <skill>/scripts/deliver_qa.py <P>` and inspect `build/contact_sheet_final.jpg`:
-1. Exact resolution & aspect ratio (`1920×1080` or `1080×1920`).
-2. Duration matches `storyboard.json` sum (and measured `voice.wav` if narrated).
-3. Audio matches `sound_mode`: **0 audio streams** when `silent`, or `-14 ± 2.0 LUFS` when narrated.
-4. Subtitles `.srt` / `.vtt` exist and passed medical glossary spelling lock.
-5. WCAG contrast `>= 4.5:1`, zero clipped labels in `9:16` safe zones, zero accidental black frames.
-6. `clinical_facts.md` and `assets_license.md` contain no unresolved `TODO`/`UNVERIFIED` markers.
+Checks and builds `<P>/build/contact_sheet_final.jpg`:
+1. Exact resolution (`1920×1080` or `1080×1920`) and FPS check.
+2. Duration matches `storyboard.json` sum (`±0.75 s`).
+3. Audio matches `sound_mode`: **0 audio streams** when `silent`; **-14 ± 2.0 LUFS** when narrated (2-pass `loudnorm`).
+4. Subtitles `.srt`/`.vtt` (and `captions_burned.ass` when burned-in) exist, non-empty, and glossary-locked.
+5. WCAG contrast `>= 4.5:1` (primary text) and `>= 3.0:1` (accent); dark/black frame detection.
+6. Unresolved `TODO`/`UNVERIFIED`/`TBD` check on `clinical_facts.md` and `assets_license.md`.

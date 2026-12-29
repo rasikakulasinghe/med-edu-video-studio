@@ -5,17 +5,25 @@ from __future__ import annotations
 
 import argparse
 import base64
+import html
 import json
 import os
+import re
 import shutil
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
 
 USER_AGENT = "med-edu-video-studio/1.0 (Postgraduate Medical Education Skill)"
+_RASTER_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".tif", ".tiff"}
+
+
+def strip_html(raw: str) -> str:
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", raw or ""))).strip()
 
 
 def http_get_json(url: str, headers: dict[str, str] | None = None) -> Any:
@@ -42,13 +50,20 @@ def http_post_json(url: str, payload: dict[str, Any], headers: dict[str, str] | 
 
 
 def download_url(url: str, out_path: Path, headers: dict[str, str] | None = None) -> None:
+    """Stream remote asset to disk atomically to avoid OOM on large B-roll videos."""
     req_headers = {"User-Agent": USER_AGENT}
     if headers:
         req_headers.update(headers)
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = out_path.parent / f".{out_path.name}.{os.getpid()}.tmp"
     req = urllib.request.Request(url, headers=req_headers)
-    with urllib.request.urlopen(req, timeout=120) as resp:
-        out_path.write_bytes(resp.read())
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp, tmp_path.open("wb") as fh:
+            shutil.copyfileobj(resp, fh, length=1024 * 256)
+        tmp_path.replace(out_path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def append_license_log(project_dir: Path, scene_id: str, asset_rel: str, provider: str, license_str: str, attribution: str) -> None:
@@ -60,9 +75,10 @@ def append_license_log(project_dir: Path, scene_id: str, asset_rel: str, provide
             "| :--- | :--- | :--- | :--- | :--- |\n",
             encoding="utf-8",
         )
-    safe_attr = attribution.replace("|", "/").replace("\n", " ")[:180]
+    safe_attr = strip_html(attribution).replace("|", "/")[:180]
+    safe_lic = strip_html(license_str).replace("|", "/")[:80]
     with log_path.open("a", encoding="utf-8") as fh:
-        fh.write(f"| `{scene_id}` | `{asset_rel}` | {provider} | {license_str} | {safe_attr} |\n")
+        fh.write(f"| `{scene_id}` | `{asset_rel}` | {provider} | {safe_lic} | {safe_attr} |\n")
 
 
 def search_openi(query: str, limit: int) -> list[dict[str, str]]:
@@ -76,10 +92,10 @@ def search_openi(query: str, limit: int) -> list[dict[str, str]]:
         full_url = f"https://openi.nlm.nih.gov{img_rel}" if img_rel.startswith("/") else img_rel
         results.append(
             {
-                "title": item.get("title", "NIH Open-i Figure"),
+                "title": strip_html(str(item.get("title") or "NIH Open-i Figure")),
                 "url": full_url,
-                "license": item.get("licenseType", "Open Access / PMC"),
-                "attribution": f"NIH Open-i / {item.get('journal_title', 'PMC')} (PMID: {item.get('pmid', 'N/A')})",
+                "license": str(item.get("licenseType") or "Open Access / PMC"),
+                "attribution": f"NIH Open-i / {item.get('journal_title') or 'PMC'} (PMID: {item.get('pmid') or 'N/A'})",
             }
         )
     return results
@@ -93,7 +109,7 @@ def search_wikimedia(query: str, limit: int) -> list[dict[str, str]]:
             "generator": "search",
             "gsrnamespace": "6",
             "gsrsearch": query,
-            "gsrlimit": str(limit),
+            "gsrlimit": str(min(50, limit * 3)),
             "prop": "imageinfo",
             "iiprop": "url|extmetadata",
         }
@@ -106,15 +122,23 @@ def search_wikimedia(query: str, limit: int) -> list[dict[str, str]]:
         if not infos:
             continue
         info = infos[0]
+        url = info.get("url", "")
+        if not url:
+            continue
+        ext = Path(urllib.parse.urlparse(url).path).suffix.lower()
+        if ext not in _RASTER_EXTS:
+            continue
         meta = info.get("extmetadata", {})
         results.append(
             {
-                "title": page.get("title", "Wikimedia File"),
-                "url": info.get("url", ""),
-                "license": meta.get("LicenseShortName", {}).get("value", "CC / Public Domain"),
-                "attribution": meta.get("Artist", {}).get("value", "Wikimedia Commons contributor"),
+                "title": strip_html(page.get("title", "Wikimedia File")),
+                "url": url,
+                "license": strip_html(meta.get("LicenseShortName", {}).get("value", "CC / Public Domain")),
+                "attribution": strip_html(meta.get("Artist", {}).get("value", "Wikimedia Commons contributor")),
             }
         )
+        if len(results) >= limit:
+            break
     return results
 
 
@@ -126,8 +150,9 @@ def search_pexels(query: str, limit: int) -> list[dict[str, str]]:
     data = http_get_json(url, headers={"Authorization": api_key})
     results: list[dict[str, str]] = []
     for vid in data.get("videos", [])[:limit]:
-        files = sorted(vid.get("video_files", []), key=lambda f: f.get("width", 0), reverse=True)
-        hd = next((f for f in files if f.get("width", 0) <= 1920), files[0] if files else None)
+        raw_files = [f for f in vid.get("video_files", []) if f.get("link") and (f.get("width") or 0) > 0]
+        files = sorted(raw_files, key=lambda f: f.get("width") or 0, reverse=True)
+        hd = next((f for f in files if (f.get("width") or 0) <= 1920), files[0] if files else None)
         if not hd:
             continue
         results.append(
@@ -146,8 +171,8 @@ def search_pixabay(query: str, limit: int, kind: str) -> list[dict[str, str]]:
     if not api_key:
         raise RuntimeError("PIXABAY_API_KEY is not set in environment.")
     per_page = max(3, min(limit, 50))
+    params = urllib.parse.urlencode({"key": api_key, "q": query, "per_page": str(per_page), "safesearch": "true"})
     if kind == "stills":
-        params = urllib.parse.urlencode({"key": api_key, "q": query, "per_page": str(per_page), "safesearch": "true"})
         data = http_get_json(f"https://pixabay.com/api/?{params}")
         results: list[dict[str, str]] = []
         for hit in data.get("hits", [])[:limit]:
@@ -164,7 +189,6 @@ def search_pixabay(query: str, limit: int, kind: str) -> list[dict[str, str]]:
             )
         return results
 
-    params = urllib.parse.urlencode({"key": api_key, "q": query, "per_page": str(per_page), "safesearch": "true"})
     data = http_get_json(f"https://pixabay.com/api/videos/?{params}")
     results = []
     for hit in data.get("hits", [])[:limit]:
@@ -202,7 +226,7 @@ def generate_runway_clip(
 
     if image_file:
         img_path = Path(image_file).resolve()
-        if not img_path.exists():
+        if not img_path.is_file():
             raise FileNotFoundError(f"Reference image not found: {img_path}")
         mime = "image/jpeg" if img_path.suffix.lower() in {".jpg", ".jpeg"} else "image/png"
         data_uri = f"data:{mime};base64,{base64.b64encode(img_path.read_bytes()).decode('ascii')}"
@@ -234,8 +258,13 @@ def generate_runway_clip(
         status_data = http_get_json(f"https://api.dev.runwayml.com/v1/tasks/{task_id}", headers=headers)
         st = str(status_data.get("status", "")).upper()
         if st == "SUCCEEDED":
-            outputs = status_data.get("output") or []
-            video_url = outputs[0] if isinstance(outputs, list) and outputs else str(outputs)
+            outputs = status_data.get("output")
+            if isinstance(outputs, list) and outputs:
+                video_url = str(outputs[0])
+            elif isinstance(outputs, str) and outputs.strip():
+                video_url = outputs.strip()
+            else:
+                raise RuntimeError(f"Runway task {task_id} succeeded with empty output: {status_data}")
             break
         if st in {"FAILED", "CANCELLED"}:
             raise RuntimeError(f"Runway generation {st}: {status_data.get('failure', status_data)}")
@@ -287,6 +316,8 @@ def generate_kling_clip(
             videos = data.get("task_result", {}).get("videos", [])
             if videos:
                 video_url = videos[0].get("url", "")
+            if not video_url:
+                raise RuntimeError(f"Kling task {task_id} succeeded without video URL: {data}")
             break
         if st == "failed":
             raise RuntimeError(f"Kling generation failed: {data.get('task_status_msg', data)}")
@@ -325,24 +356,28 @@ def main() -> int:
     project_dir = Path(args.project_dir).resolve()
 
     if args.source == "register":
+        if not args.file.strip():
+            print("ERROR: --file is required when --source register.", file=sys.stderr)
+            return 2
         src = Path(args.file).resolve()
-        if not src.exists():
-            print(f"ERROR: Local asset not found: {src}", file=sys.stderr)
+        if not src.is_file():
+            print(f"ERROR: Local asset file not found: {src}", file=sys.stderr)
             return 2
         dst = project_dir / "assets" / args.kind / src.name
         dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
+        if src != dst.resolve():
+            shutil.copy2(src, dst)
         rel = str(dst.relative_to(project_dir))
         append_license_log(project_dir, args.scene, rel, "user_upload", args.license, args.attribution)
         print(f"Registered asset: {rel}")
         return 0
 
     if args.source == "nih3d":
-        print("Open-Source 3D Anatomy Mesh Repositories (glTF/GLB/OBJ):")
-        print("  1. BodyParts3D (DBCLS, CC-BY-SA 2.1 JP): https://lifesciencedb.jp/bp3d/")
-        print("  2. Z-Anatomy (Open-source Blender/glTF full human atlas): https://www.z-anatomy.com/")
-        print("  3. NIH 3D (National Institutes of Health open models): https://3d.nih.gov/")
-        print(f"Stage downloaded .glb/.gltf files via: asset_fetch.py {project_dir} --source register --kind meshes --file <model.glb>")
+        print("Open 3D Anatomy Repositories (glTF/GLB/OBJ):")
+        print("  BodyParts3D (CC-BY-SA 2.1 JP): https://lifesciencedb.jp/bp3d/")
+        print("  Z-Anatomy (Open Blender/glTF): https://www.z-anatomy.com/")
+        print("  NIH 3D (Open Models)         : https://3d.nih.gov/")
+        print(f"Stage via: asset_fetch.py {project_dir} --source register --kind meshes --file <model.glb>")
         return 0
 
     if not args.query.strip():
@@ -377,26 +412,33 @@ def main() -> int:
             results = search_pixabay(args.query, args.limit, target_kind)
         else:
             return 2
-    except RuntimeError as exc:
+
+        if not results:
+            print("No results found.")
+            return 0
+
+        for idx, item in enumerate(results):
+            print(f"[{idx}] {item['title'][:80]} | {item['license']} | {item['url']}")
+
+        if args.download_index >= 0:
+            if args.download_index >= len(results):
+                print(
+                    f"ERROR: --download-index {args.download_index} out of range (0..{len(results) - 1}).",
+                    file=sys.stderr,
+                )
+                return 2
+            chosen = results[args.download_index]
+            ext = Path(urllib.parse.urlparse(chosen["url"]).path).suffix or (".mp4" if target_kind == "broll" else ".png")
+            out_name = f"{args.scene.lower()}_{args.source}_{args.download_index}{ext}"
+            out_path = project_dir / "assets" / target_kind / out_name
+            download_url(chosen["url"], out_path)
+            rel = str(out_path.relative_to(project_dir))
+            append_license_log(project_dir, args.scene, rel, args.source, chosen["license"], chosen["attribution"])
+            print(f"Downloaded asset -> {rel}")
+    except (RuntimeError, urllib.error.URLError, TimeoutError, FileNotFoundError, OSError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 
-    if not results:
-        print("No results found.")
-        return 0
-
-    for idx, item in enumerate(results):
-        print(f"[{idx}] {item['title']}\n    URL: {item['url']}\n    License: {item['license']} | {item['attribution']}")
-
-    if 0 <= args.download_index < len(results):
-        chosen = results[args.download_index]
-        ext = Path(urllib.parse.urlparse(chosen["url"]).path).suffix or (".mp4" if target_kind == "broll" else ".png")
-        out_name = f"{args.scene.lower()}_{args.source}_{args.download_index}{ext}"
-        out_path = project_dir / "assets" / target_kind / out_name
-        download_url(chosen["url"], out_path)
-        rel = str(out_path.relative_to(project_dir))
-        append_license_log(project_dir, args.scene, rel, args.source, chosen["license"], chosen["attribution"])
-        print(f"\nDownloaded asset -> {rel}")
     return 0
 
 

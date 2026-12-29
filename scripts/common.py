@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import functools
 import hashlib
 import json
 import os
@@ -20,6 +21,8 @@ BRANDS_DIR = TEMPLATES_DIR / "brands"
 GLOSSARIES_DIR = TEMPLATES_DIR / "glossaries"
 USER_BRANDS_DIR = Path.home() / ".config" / "med-edu-video-studio" / "brands"
 
+_HEX_COLOR_RE = re.compile(r"^#?(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
+
 
 def utc_now() -> str:
     return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
@@ -30,6 +33,10 @@ def slugify(value: str) -> str:
     return slug or "med-video-project"
 
 
+def is_valid_hex_color(value: str) -> bool:
+    return bool(value and _HEX_COLOR_RE.match(value.strip()))
+
+
 def load_json(path: Path) -> Any:
     with path.open("r", encoding="utf-8") as fh:
         return json.load(fh)
@@ -37,11 +44,15 @@ def load_json(path: Path) -> Any:
 
 def save_json(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    with tmp.open("w", encoding="utf-8") as fh:
-        json.dump(data, fh, indent=2, ensure_ascii=False)
-        fh.write("\n")
-    tmp.replace(path)
+    tmp = path.parent / f".{path.name}.{os.getpid()}.tmp"
+    try:
+        with tmp.open("w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=2, ensure_ascii=False)
+            fh.write("\n")
+        tmp.replace(path)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def load_project(project_dir: Path) -> dict[str, Any]:
@@ -75,10 +86,17 @@ def load_brand_kit(project_dir: Path, kit_id: str | None = None) -> dict[str, An
     return load_json(path)
 
 
-def scene_content_hash(scene: dict[str, Any], project: dict[str, Any]) -> str:
+def scene_content_hash(
+    scene: dict[str, Any],
+    project: dict[str, Any],
+    project_dir: Path | None = None,
+) -> str:
     """Deterministic SHA-256 hash of a scene's render-relevant specification."""
-    payload = {
+    clinical = project.get("clinical", {})
+    video = project.get("video", {})
+    payload: dict[str, Any] = {
         "scene_id": scene.get("scene_id"),
+        "chapter": scene.get("chapter"),
         "title": scene.get("title"),
         "duration_sec": scene.get("duration_sec"),
         "on_screen_text": scene.get("on_screen_text"),
@@ -89,19 +107,28 @@ def scene_content_hash(scene: dict[str, Any], project: dict[str, Any]) -> str:
         "asset_path": scene.get("asset_path"),
         "callouts": scene.get("callouts", []),
         "citation_tag": scene.get("citation_tag"),
-        "mode": project.get("video", {}).get("mode"),
-        "engines_3d": project.get("video", {}).get("engines_3d", []),
-        "aspect_ratio": project.get("video", {}).get("aspect_ratio"),
-        "width": project.get("video", {}).get("width"),
-        "height": project.get("video", {}).get("height"),
-        "fps": project.get("video", {}).get("fps"),
+        "mode": video.get("mode"),
+        "engines_3d": video.get("engines_3d", []),
+        "aspect_ratio": video.get("aspect_ratio"),
+        "width": video.get("width"),
+        "height": video.get("height"),
+        "fps": video.get("fps"),
         "brand_kit": project.get("brand_kit"),
+        "specialty": clinical.get("specialty"),
+        "show_on_screen_citations": clinical.get("show_on_screen_citations", True),
     }
+    base_dir = project_dir if project_dir is not None else Path(".")
+    brand_file = base_dir / "brand.json"
+    if project_dir is not None and brand_file.exists() and brand_file.is_file():
+        bst = brand_file.stat()
+        payload["brand_mtime_ns"] = bst.st_mtime_ns
+        payload["brand_size"] = bst.st_size
+
     asset_path = scene.get("asset_path")
     if asset_path:
         resolved = Path(asset_path)
         if not resolved.is_absolute():
-            resolved = Path(".") / asset_path
+            resolved = base_dir / asset_path
         if resolved.exists() and resolved.is_file():
             st = resolved.stat()
             payload["asset_mtime_ns"] = st.st_mtime_ns
@@ -116,14 +143,17 @@ def hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
         cleaned = "".join(c * 2 for c in cleaned)
     if len(cleaned) != 6:
         return (128, 128, 128)
-    return (int(cleaned[0:2], 16), int(cleaned[2:4], 16), int(cleaned[4:6], 16))
+    try:
+        return (int(cleaned[0:2], 16), int(cleaned[2:4], 16), int(cleaned[4:6], 16))
+    except ValueError:
+        return (128, 128, 128)
 
 
 def relative_luminance(hex_color: str) -> float:
     r, g, b = hex_to_rgb(hex_color)
     channels = []
     for c in (r / 255.0, g / 255.0, b / 255.0):
-        channels.append(c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4)
+        channels.append(c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4)
     return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
 
 
@@ -132,6 +162,56 @@ def contrast_ratio(fg_hex: str, bg_hex: str) -> float:
     l2 = relative_luminance(bg_hex)
     lighter, darker = (l1, l2) if l1 >= l2 else (l2, l1)
     return round((lighter + 0.05) / (darker + 0.05), 2)
+
+
+def escape_ffmpeg_concat_path(path: Path) -> str:
+    """Escape a filesystem path for FFmpeg concat demuxer single-quoted lines."""
+    return path.resolve().as_posix().replace("'", "'\\''")
+
+
+def escape_ffmpeg_filter_path(path: Path) -> str:
+    """Escape a filesystem path for unquoted FFmpeg filter options (e.g. ass=filename=...)."""
+    s = path.resolve().as_posix()
+    for ch in ("\\", ":", "'", "[", "]", ",", ";", " "):
+        s = s.replace(ch, f"\\{ch}")
+    return s
+
+
+@functools.lru_cache(maxsize=32)
+def load_ttf_font(size: int, bold: bool = False) -> Any:
+    """Load a crisp cross-platform TrueType sans-serif font for Pillow rendering."""
+    from PIL import ImageFont
+
+    regular_candidates = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+        "/System/Library/Fonts/Helvetica.ttc",
+        "C:/Windows/Fonts/segoeui.ttf",
+        "C:/Windows/Fonts/arial.ttf",
+    ]
+    bold_candidates = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        "C:/Windows/Fonts/segoeuib.ttf",
+        "C:/Windows/Fonts/arialbd.ttf",
+    ]
+    candidates = (bold_candidates + regular_candidates) if bold else (regular_candidates + bold_candidates)
+    for fp in candidates:
+        if os.path.exists(fp):
+            try:
+                return ImageFont.truetype(fp, size=size)
+            except OSError:
+                continue
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
 
 
 def which_any(*names: str) -> str | None:
@@ -160,7 +240,8 @@ def probe_media_duration(media_path: Path) -> float | None:
     if res.returncode != 0:
         return None
     try:
-        return float(res.stdout.strip())
+        val = float(res.stdout.strip())
+        return val if val >= 0 else None
     except ValueError:
         return None
 
@@ -215,14 +296,21 @@ def validate_project_basic(project: dict[str, Any]) -> list[str]:
     for key in required_top:
         if key not in project:
             errors.append(f"Missing top-level field: {key}")
+    video = project.get("video", {})
     valid_modes = {"motion_graphic", "still_image", "broll_clip", "3d_anatomy"}
-    mode = project.get("video", {}).get("mode")
+    mode = video.get("mode")
     if mode not in valid_modes:
         errors.append(f"Invalid video.mode '{mode}'; must be one of {sorted(valid_modes)}")
     valid_aspects = {"16:9", "9:16"}
-    aspect = project.get("video", {}).get("aspect_ratio")
+    aspect = video.get("aspect_ratio")
     if aspect not in valid_aspects:
         errors.append(f"Invalid video.aspect_ratio '{aspect}'; must be 16:9 or 9:16")
+    fps = video.get("fps")
+    if fps not in {24, 30, 60}:
+        errors.append(f"Invalid video.fps '{fps}'; must be 24, 30, or 60")
+    dur = video.get("target_duration_sec")
+    if not isinstance(dur, (int, float)) or dur <= 0 or dur > 3600:
+        errors.append(f"Invalid video.target_duration_sec '{dur}'; must be in (0, 3600]")
     valid_sound = {"silent", "narration_only", "narration_sfx_music"}
     if project.get("audio", {}).get("sound_mode") not in valid_sound:
         errors.append("Invalid audio.sound_mode")

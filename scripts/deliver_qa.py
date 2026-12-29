@@ -6,12 +6,21 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
-from common import contrast_ratio, load_brand_kit, load_json, load_project, save_project, which_any
+from common import (
+    contrast_ratio,
+    load_brand_kit,
+    load_json,
+    load_project,
+    load_ttf_font,
+    save_project,
+    which_any,
+)
 
 
 def ffprobe_streams(ffprobe: str, mp4: Path) -> dict[str, Any]:
@@ -22,6 +31,21 @@ def ffprobe_streams(ffprobe: str, mp4: Path) -> dict[str, Any]:
         check=True,
     )
     return json.loads(res.stdout)
+
+
+def parse_fps(stream: dict[str, Any]) -> float | None:
+    raw = stream.get("avg_frame_rate") or stream.get("r_frame_rate") or ""
+    if "/" in raw:
+        num, den = raw.split("/", 1)
+        try:
+            d = float(den)
+            return float(num) / d if d > 0 else None
+        except ValueError:
+            return None
+    try:
+        return float(raw)
+    except ValueError:
+        return None
 
 
 def measure_lufs(ffmpeg: str, mp4: Path) -> float | None:
@@ -35,7 +59,10 @@ def measure_lufs(ffmpeg: str, mp4: Path) -> float | None:
 
 
 def build_contact_sheet(ffmpeg: str, mp4: Path, duration: float, out_jpg: Path, cols: int = 3, rows: int = 2) -> tuple[int, int]:
-    from PIL import Image, ImageDraw
+    try:
+        from PIL import Image, ImageDraw
+    except ImportError:
+        return 0, 0
 
     total = cols * rows
     tmp_dir = out_jpg.parent / "_qa_frames"
@@ -43,36 +70,48 @@ def build_contact_sheet(ffmpeg: str, mp4: Path, duration: float, out_jpg: Path, 
     thumbs: list[tuple[float, Image.Image]] = []
     black_frames = 0
 
-    for i in range(total):
-        t = max(0.2, min(max(0.2, duration - 0.2), duration * (i + 0.5) / total))
-        fp = tmp_dir / f"f_{i:02d}.png"
-        subprocess.run(
-            [ffmpeg, "-y", "-v", "error", "-ss", f"{t:.2f}", "-i", str(mp4), "-frames:v", "1", str(fp)],
-            check=True,
-        )
-        im = Image.open(fp).convert("RGB")
-        # Check average luma for black frame detection
-        small = im.resize((32, 18))
-        pixels = list(small.get_flattened_data() if hasattr(small, "get_flattened_data") else small.getdata())
-        avg_luma = sum(0.299 * r + 0.587 * g + 0.114 * b for r, g, b in pixels) / max(1, len(pixels))
-        if avg_luma < 4.0:
-            black_frames += 1
-        im.thumbnail((480, 480))
-        thumbs.append((t, im))
-        fp.unlink(missing_ok=True)
-    tmp_dir.rmdir()
+    try:
+        safe_dur = max(0.2, duration)
+        for i in range(total):
+            t = max(0.0, min(max(0.0, safe_dur - 0.1), safe_dur * (i + 0.5) / total))
+            fp = tmp_dir / f"f_{i:02d}.png"
+            subprocess.run(
+                [ffmpeg, "-y", "-v", "error", "-ss", f"{t:.2f}", "-i", str(mp4), "-frames:v", "1", str(fp)],
+                check=False,
+            )
+            if not fp.exists():
+                subprocess.run(
+                    [ffmpeg, "-y", "-v", "error", "-i", str(mp4), "-frames:v", "1", str(fp)],
+                    check=False,
+                )
+            if not fp.exists():
+                continue
+            with Image.open(fp) as raw_im:
+                im = raw_im.convert("RGB")
+            small = im.resize((32, 18))
+            pixels = list(small.get_flattened_data() if hasattr(small, "get_flattened_data") else small.getdata())
+            avg_luma = sum(0.299 * r + 0.587 * g + 0.114 * b for r, g, b in pixels) / max(1, len(pixels))
+            if avg_luma < 4.0:
+                black_frames += 1
+            im.thumbnail((480, 480))
+            thumbs.append((t, im))
+            fp.unlink(missing_ok=True)
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
     if not thumbs:
         return 0, 0
     tw, th = thumbs[0][1].size
-    sheet = Image.new("RGB", (cols * tw, rows * (th + 24)), (10, 14, 22))
+    sheet = Image.new("RGB", (cols * tw, rows * (th + 26)), (10, 14, 22))
     draw = ImageDraw.Draw(sheet)
+    font = load_ttf_font(15, bold=True)
     for idx, (t, im) in enumerate(thumbs):
         r, c = divmod(idx, cols)
-        x, y = c * tw, r * (th + 24)
-        sheet.paste(im, (x, y + 24))
-        draw.text((x + 10, y + 5), f"t = {t:.1f}s", fill=(56, 189, 248))
-    sheet.save(out_jpg, quality=90)
+        x, y = c * tw, r * (th + 26)
+        sheet.paste(im, (x, y + 26))
+        draw.text((x + 10, y + 4), f"t = {t:.1f}s", fill=(56, 189, 248), font=font)
+    out_jpg.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(out_jpg, quality=88)
     return len(thumbs), black_frames
 
 
@@ -109,8 +148,17 @@ def main() -> int:
         exp_w, exp_h = int(project["video"]["width"]), int(project["video"]["height"])
         if int(vs.get("width", 0)) != exp_w or int(vs.get("height", 0)) != exp_h:
             failures.append(f"Resolution mismatch: got {vs.get('width')}x{vs.get('height')}, expected {exp_w}x{exp_h}")
+        exp_fps = int(project["video"]["fps"])
+        actual_fps = parse_fps(vs)
+        if actual_fps is not None and abs(actual_fps - exp_fps) > 1.0:
+            warnings.append(f"FPS drift: final={actual_fps:.2f} vs expected={exp_fps}")
 
-    actual_dur = float(info.get("format", {}).get("duration", 0.0))
+    raw_dur = info.get("format", {}).get("duration", 0.0)
+    try:
+        actual_dur = float(raw_dur)
+    except (ValueError, TypeError):
+        actual_dur = 0.0
+
     sb_path = project_dir / "storyboard.json"
     scenes = load_json(sb_path).get("scenes", []) if sb_path.exists() else project.get("scenes", [])
     expected_dur = sum(float(s["duration_sec"]) for s in scenes)
@@ -128,8 +176,8 @@ def main() -> int:
         else:
             lufs = measure_lufs(ffmpeg, final_mp4)
             target_lufs = float(project["audio"].get("target_lufs", -14.0))
-            if lufs is not None and abs(lufs - target_lufs) > 2.5:
-                warnings.append(f"Audio loudness {lufs:.1f} LUFS deviates from target {target_lufs:.1f} LUFS.")
+            if lufs is not None and abs(lufs - target_lufs) > 2.0:
+                warnings.append(f"Audio loudness {lufs:.1f} LUFS deviates from target {target_lufs:.1f} ± 2.0 LUFS.")
 
     sub_mode = project["subtitles"]["mode"]
     if sub_mode in ("soft_srt_vtt", "both"):
@@ -137,12 +185,27 @@ def main() -> int:
             sp = project_dir / "output" / f"subtitles.{ext}"
             if not sp.exists() or sp.stat().st_size == 0:
                 failures.append(f"Expected subtitle deliverable missing or empty: {sp.name}")
+    if sub_mode in ("burned_in", "both"):
+        ass_p = project_dir / "build" / "captions_burned.ass"
+        if not ass_p.exists() or ass_p.stat().st_size == 0:
+            failures.append("Burned-in subtitles requested but build/captions_burned.ass is missing or empty.")
 
     # WCAG Brand Contrast check
     pal = brand["palette"]
     ratio = contrast_ratio(pal["text_primary"], pal["background"])
     if ratio < 4.5:
         failures.append(f"Brand primary text contrast {ratio}:1 is below WCAG AA 4.5:1")
+    accent_ratio = contrast_ratio(pal.get("accent_primary", "#38BDF8"), pal["background"])
+    if accent_ratio < 3.0:
+        warnings.append(f"Brand accent contrast {accent_ratio}:1 is below WCAG AA graphical minimum 3.0:1")
+
+    # Clinical facts & asset attribution unresolved marker audit
+    for doc_name in ("clinical_facts.md", "assets_license.md"):
+        doc_path = project_dir / doc_name
+        if doc_path.exists():
+            markers = re.findall(r"\b(TODO|UNVERIFIED|TBD)\b", doc_path.read_text(encoding="utf-8"), re.IGNORECASE)
+            if markers:
+                warnings.append(f"{doc_name} has {len(markers)} unresolved marker(s) (TODO/UNVERIFIED/TBD).")
 
     # Contact sheet & black frame check
     sheet_path = project_dir / "build" / "contact_sheet_final.jpg"
@@ -155,7 +218,7 @@ def main() -> int:
     print(f"  Duration   : {actual_dur:.2f}s (expected {expected_dur:.2f}s)")
     print(f"  Audio      : {sound_mode}" + (f" ({lufs:.1f} LUFS)" if lufs is not None else ""))
     print(f"  Subtitles  : {sub_mode}")
-    print(f"  WCAG Text  : {ratio:.2f}:1")
+    print(f"  WCAG Text  : {ratio:.2f}:1 | Accent: {accent_ratio:.2f}:1")
     print(f"  Sheet      : {sheet_path} ({sampled} frames, {black_frames} dark)")
 
     for w in warnings:

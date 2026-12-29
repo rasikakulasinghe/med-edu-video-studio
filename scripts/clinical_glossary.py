@@ -24,6 +24,69 @@ SPECIALTY_MAP = {
     "all": ["cardiology", "neurology", "surgery_anatomy", "pharmacology", "pathology_radiology"],
 }
 
+# Clinically opposing or anatomically distinct prefixes that must NEVER be fuzzy-swapped.
+CONFLICTING_PREFIX_GROUPS: tuple[tuple[str, ...], ...] = (
+    ("hyper", "hypo"),
+    ("tachy", "brady"),
+    ("macro", "micro"),
+    ("supra", "sub", "infra"),
+    ("endo", "epi", "peri", "myo"),
+    ("intra", "extra", "inter"),
+    ("pre", "post"),
+    ("ab", "ad"),
+    ("af", "ef"),
+    ("in", "ex"),
+    ("iso", "aniso"),
+    ("homo", "hetero"),
+    ("cis", "trans"),
+    ("anti", "pro"),
+    ("oligo", "poly"),
+    ("eu", "dys"),
+)
+
+# Common valid inflectional/derivational endings that indicate a distinct grammatical form, not a typo.
+_INFLECTION_ENDINGS = ("ic", "al", "ous", "ed", "ing", "es", "s", "ia", "is", "y", "ies")
+
+
+def _conflicts_by_clinical_prefix(word_low: str, cand_low: str) -> bool:
+    for group in CONFLICTING_PREFIX_GROUPS:
+        w_pref = next((p for p in group if word_low.startswith(p)), None)
+        c_pref = next((p for p in group if cand_low.startswith(p)), None)
+        if w_pref and c_pref and w_pref != c_pref:
+            return True
+    return False
+
+
+def _is_inflection_variant(word_low: str, cand_low: str) -> bool:
+    # Block swapping e.g. ischemic <-> ischemia, hypertrophic <-> hypertrophy, stenotic <-> stenosis, plural -s
+    if word_low.rstrip("s") == cand_low.rstrip("s"):
+        return True
+    common_len = 0
+    for a, b in zip(word_low, cand_low):
+        if a == b:
+            common_len += 1
+        else:
+            break
+    if common_len >= max(4, min(len(word_low), len(cand_low)) - 3):
+        rem_w = word_low[common_len:]
+        rem_c = cand_low[common_len:]
+        if rem_w and rem_c and (
+            any(word_low.endswith(s) for s in _INFLECTION_ENDINGS)
+            or any(cand_low.endswith(s) for s in _INFLECTION_ENDINGS)
+        ):
+            if (rem_w, rem_c) in {
+                ("ic", "ia"), ("ia", "ic"),
+                ("ic", "y"), ("y", "ic"),
+                ("tic", "sis"), ("sis", "tic"),
+                ("al", "a"), ("a", "al"),
+                ("ed", "ing"), ("ing", "ed"),
+                ("es", ""), ("", "es"),
+                ("s", ""), ("", "s"),
+                ("ies", "y"), ("y", "ies"),
+            }:
+                return True
+    return False
+
 
 def extract_medical_candidates(text: str) -> list[str]:
     """Extract likely medical/anatomical/pharmacological terms from a script."""
@@ -83,34 +146,73 @@ def cmd_build(args: argparse.Namespace) -> int:
     return 0
 
 
-def correct_text_with_glossary(text: str, terms: list[str], cutoff: float = 0.86) -> tuple[str, list[tuple[str, str]]]:
-    """Conservative fuzzy correction of single-word medical terms (>=7 chars) against glossary."""
-    single_terms = {t.lower(): t for t in terms if " " not in t and len(t) >= 7}
-    term_keys = list(single_terms.keys())
+def correct_text_with_glossary(text: str, terms: list[str], cutoff: float = 0.88) -> tuple[str, list[tuple[str, str]]]:
+    """Clinically safe glossary lock: exact acronym casing (>=3 chars) + guarded fuzzy typo fix (>=7 chars)."""
+    exact_cased: dict[str, str] = {}
+    fuzzy_by_len: dict[int, list[str]] = {}
+    single_fuzzy: dict[str, str] = {}
+
+    for t in terms:
+        if " " in t:
+            continue
+        low = t.lower()
+        if len(t) >= 3 and (any(c.isupper() for c in t) or any(c.isdigit() for c in t)):
+            exact_cased[low] = t
+        if len(t) >= 7:
+            single_fuzzy[low] = t
+            fuzzy_by_len.setdefault(len(low), []).append(low)
+
     replacements: list[tuple[str, str]] = []
+    fuzzy_cache: dict[str, str | None] = {}
+
+    def _lookup_fuzzy(low: str) -> str | None:
+        if low in fuzzy_cache:
+            return fuzzy_cache[low]
+        candidates: list[str] = []
+        lw = len(low)
+        for length in range(max(7, lw - 2), lw + 3):
+            candidates.extend(fuzzy_by_len.get(length, ()))
+        # Require matching first character to prevent unrelated cross-word swaps
+        candidates = [c for c in candidates if c[0] == low[0]]
+        eff_cutoff = max(cutoff, 0.89) if lw < 10 else cutoff
+        best: str | None = None
+        if candidates:
+            matches = difflib.get_close_matches(low, candidates, n=2, cutoff=eff_cutoff)
+            for cand in matches:
+                if _conflicts_by_clinical_prefix(low, cand):
+                    continue
+                if _is_inflection_variant(low, cand):
+                    continue
+                best = single_fuzzy[cand]
+                break
+        fuzzy_cache[low] = best
+        return best
 
     def _replace(match: re.Match[str]) -> str:
         word = match.group(0)
         low = word.lower()
-        if len(word) < 7:
-            return word
-        if low in single_terms:
-            canonical = single_terms[low]
-            if canonical != word and any(c.isupper() for c in canonical):
+        # 1. Exact case lock for clinical acronyms / mixed-case terms (e.g. hfref -> HFrEF, cyp3a4 -> CYP3A4)
+        if low in exact_cased:
+            canonical = exact_cased[low]
+            if canonical != word:
                 replacements.append((word, canonical))
                 return canonical
             return word
-        close = difflib.get_close_matches(low, term_keys, n=1, cutoff=cutoff)
-        if close:
-            canonical = single_terms[close[0]]
-            # Preserve initial capitalization if original started a sentence
+        if len(word) < 7:
+            return word
+        # 2. Exact match in fuzzy dictionary -> already spelled correctly
+        if low in single_fuzzy:
+            return word
+        # 3. Guarded fuzzy typo correction
+        canonical = _lookup_fuzzy(low)
+        if canonical:
             fixed = canonical[0].upper() + canonical[1:] if word[0].isupper() and canonical[0].islower() else canonical
             if fixed != word:
                 replacements.append((word, fixed))
                 return fixed
         return word
 
-    corrected = re.sub(r"\b[A-Za-z][A-Za-z0-9-]{6,}\b", _replace, text)
+    corrected = re.sub(r"\b[A-Za-z][A-Za-z0-9-]{2,}\b", _replace, text)
     return corrected, replacements
 
 
@@ -127,8 +229,10 @@ def cmd_correct(args: argparse.Namespace) -> int:
     if args.in_place:
         target.write_text(fixed, encoding="utf-8")
     print(f"Glossary pass on {target.name}: {len(changes)} correction(s)")
-    for old, new in changes[:25]:
+    for old, new in changes[:10]:
         print(f"  {old} -> {new}")
+    if len(changes) > 10:
+        print(f"  ... and {len(changes) - 10} more")
     return 0
 
 

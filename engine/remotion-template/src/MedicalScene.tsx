@@ -12,6 +12,8 @@ export interface MedicalSceneProps {
   secondaryAccent?: string;
   bgColor?: string;
   surfaceColor?: string;
+  surfaceAltColor?: string;
+  gridColor?: string;
   textColor?: string;
   institution?: string;
   durationSec?: number;
@@ -31,6 +33,8 @@ export const MedicalScene: React.FC<MedicalSceneProps> = ({
   secondaryAccent = "#F59E0B",
   bgColor = "#0B1220",
   surfaceColor = "#131F33",
+  surfaceAltColor = "#1B2B45",
+  gridColor = "#263652",
   textColor = "#F1F5F9",
   institution = "Postgraduate Medical Education",
 }) => {
@@ -60,12 +64,14 @@ export const MedicalScene: React.FC<MedicalSceneProps> = ({
         style={{
           backgroundColor: surfaceColor,
           borderRadius: 24,
+          border: `1px solid ${gridColor}`,
           borderTop: `8px solid ${accentColor}`,
           padding: isVertical ? 36 : 48,
           transform: `translateY(${headerY}px)`,
           opacity: headerEnter,
-          boxShadow: "0 24px 60px rgba(0,0,0,0.35)",
+          boxShadow: "0 24px 60px rgba(0,0,0,0.22)",
           flex: 1,
+          overflow: "hidden",
           display: "flex",
           flexDirection: "column",
           gap: 24,
@@ -80,8 +86,8 @@ export const MedicalScene: React.FC<MedicalSceneProps> = ({
         ) : null}
 
         <div style={{ display: "flex", flexDirection: "column", gap: 16, marginTop: 12 }}>
-          {callouts.map((item, idx) => {
-            const delay = 14 + idx * 12;
+          {callouts.slice(0, 6).map((item, idx) => {
+            const delay = Math.round(fps * (0.45 + idx * 0.4));
             const prog = spring({ frame: Math.max(0, frame - delay), fps, config: { damping: 16 } });
             const tx = interpolate(prog, [0, 1], [-32, 0]);
             return (
@@ -91,7 +97,7 @@ export const MedicalScene: React.FC<MedicalSceneProps> = ({
                   opacity: prog,
                   transform: `translateX(${tx}px)`,
                   borderLeft: `6px solid ${idx % 2 === 0 ? accentColor : secondaryAccent}`,
-                  backgroundColor: "rgba(255,255,255,0.04)",
+                  backgroundColor: surfaceAltColor,
                   borderRadius: 12,
                   padding: "16px 24px",
                   fontSize: isVertical ? 28 : 30,
@@ -108,11 +114,11 @@ export const MedicalScene: React.FC<MedicalSceneProps> = ({
           style={{
             marginTop: "auto",
             paddingTop: 20,
-            borderTop: "1px solid rgba(255,255,255,0.12)",
+            borderTop: `1px solid ${gridColor}`,
             display: "flex",
             justifyContent: "space-between",
             fontSize: 22,
-            opacity: 0.78,
+            opacity: 0.82,
           }}
         >
           <span>{institution}</span>

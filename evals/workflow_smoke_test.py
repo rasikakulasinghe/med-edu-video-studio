@@ -65,7 +65,79 @@ def test_remotion_props_contract() -> None:
     assert props["fps"] == 60
     assert props["width"] == 1080 and props["height"] == 1920
     assert props["citationTag"] == "ACC/AHA 2020"
+    assert "surfaceAltColor" in props and "gridColor" in props
     print("[PASS] Remotion per-scene props contract verified.")
+
+
+def test_glossary_safety_and_acronyms() -> None:
+    """Ensure clinical antonyms/inflections are NEVER corrupted while typos & acronyms lock accurately."""
+    from clinical_glossary import correct_text_with_glossary
+
+    terms = [
+        "hyperkalemia", "hyponatremia", "hypertension", "hyperpituitarism",
+        "efferent", "adduction", "ischemia", "stenosis", "myocarditis",
+        "pheochromocytoma", "dapagliflozin", "HFrEF", "CYP3A4", "STEMI",
+    ]
+    # Dangerous clinical opposites & valid inflections must remain untouched
+    sample = (
+        "Treat hypokalemia, hypernatremia, hypotension, and hyperpituitarism carefully. "
+        "Assess afferent fibers, shoulder abduction, ischemic myocardium, and stenotic valve. "
+        "Watch for endocarditis in hfref with cyp3a4 inhibition and stemi. "
+        "Rule out pheochromocitoma and start dapagliflosin."
+    )
+    fixed, changes = correct_text_with_glossary(sample, terms)
+    for must_keep in ("hypokalemia", "hypernatremia", "hypotension", "afferent", "abduction", "ischemic", "stenotic", "endocarditis"):
+        assert must_keep in fixed, f"CLINICAL SAFETY REGRESSION: '{must_keep}' was altered in: {fixed}"
+    for must_fix in ("HFrEF", "CYP3A4", "STEMI", "pheochromocytoma", "dapagliflozin"):
+        assert must_fix in fixed, f"Expected glossary lock for '{must_fix}', got: {fixed}"
+    print(f"[PASS] Clinical glossary safety & acronym lock verified ({len(changes)} safe corrections).")
+
+
+def test_subtitle_non_overlap() -> None:
+    """Ensure short scenes with long text never produce overlapping or overflowing cues."""
+    from subtitle_engine import build_cues_from_scenes
+
+    scenes = [
+        {
+            "scene_id": "S01",
+            "start_sec": 0.0,
+            "duration_sec": 1.2,
+            "subtitle_text": "Rapid severe aortic stenosis ventricular pressure overload and coronary perfusion decline.",
+        },
+        {
+            "scene_id": "S02",
+            "start_sec": 1.2,
+            "duration_sec": 2.0,
+            "subtitle_text": "Next scene immediately follows with crisp non-overlapping clinical subtitles.",
+        },
+    ]
+    cues, _ = build_cues_from_scenes(scenes, max_chars=28, max_lines=2, glossary_terms=[], lock_glossary=False)
+    assert len(cues) >= 3
+    for i, c in enumerate(cues):
+        assert c["start"] < c["end"], f"Invalid cue span: {c}"
+        if i + 1 < len(cues):
+            assert c["end"] < cues[i + 1]["start"], f"Overlapping cues: {c} vs {cues[i + 1]}"
+    print("[PASS] Subtitle strict monotonicity & non-overlap verified.")
+
+
+def test_scene_hash_asset_invalidation(tmp_root: Path) -> None:
+    """Verify scene_content_hash detects relative asset changes when project_dir is provided."""
+    import time
+    from common import scene_content_hash
+
+    pdir = tmp_root / "hash_test"
+    asset = pdir / "assets" / "stills" / "scan.png"
+    asset.parent.mkdir(parents=True, exist_ok=True)
+    asset.write_bytes(b"v1")
+    project = {"video": {"mode": "still_image", "aspect_ratio": "16:9", "width": 1920, "height": 1080, "fps": 30}, "brand_kit": "clinical-dark-studio", "clinical": {"specialty": "radiology"}}
+    scene = {"scene_id": "S01", "title": "CT", "duration_sec": 3.0, "visual_directive": "Zoom", "asset_path": "assets/stills/scan.png"}
+    h1 = scene_content_hash(scene, project, pdir)
+    time.sleep(0.02)
+    asset.write_bytes(b"v2-modified-bytes")
+    h2 = scene_content_hash(scene, project, pdir)
+    assert h1 != h2, "Relative asset modification failed to invalidate scene_content_hash!"
+    print("[PASS] Relative asset mtime/size hash invalidation verified.")
+
 
 
 def test_optional_live_engines(tmp_root: Path, require_live: bool) -> None:
@@ -161,19 +233,24 @@ def main() -> int:
 
     tmp_root = Path(tempfile.mkdtemp(prefix="med_edu_smoke_"))
     try:
-        # 0. Unit check: Remotion per-scene props contract
+        # 0. Unit checks: Remotion props, clinical glossary safety, subtitle non-overlap, asset hash invalidation
         test_remotion_props_contract()
+        test_glossary_safety_and_acronyms()
+        test_subtitle_non_overlap()
+        test_scene_hash_asset_invalidation(tmp_root)
 
-        # 1. Brand kit list & preview
+        # 1. Brand kit list, invalid hex rejection & preview
         run([sys.executable, str(SCRIPTS / "brand_kit.py"), "list"])
+        run([sys.executable, str(SCRIPTS / "brand_kit.py"), "new", "Bad Kit", "--bg", "NOTHEX"], expect_ok=False)
         run([sys.executable, str(SCRIPTS / "brand_kit.py"), "preview", "clinical-dark-studio", "--out", str(tmp_root / "brand_preview.png")])
         assert (tmp_root / "brand_preview.png").exists()
 
         # 2. Test Case A: Silent 16:9 Motion Graphic with --preview, Gate 2 block, SHA-256 cache & Burned-in + Soft Subtitles
-        proj_a = tmp_root / "aortic-stenosis-silent"
+        # Also include an apostrophe in the directory name to verify FFmpeg concat & ASS filter path escaping!
+        proj_a = tmp_root / "Dr. O'Connor's Aortic Stenosis"
         run([
             sys.executable, str(SCRIPTS / "project_init.py"), str(proj_a),
-            "--title", "Hemodynamics of Severe Aortic Stenosis",
+            "--title", "Hemodynamics of Severe Aortic Stenosis (AVA < 1.0)",
             "--mode", "motion_graphic",
             "--aspect", "16:9", "--fps", "30", "--duration", "9",
             "--sound", "silent", "--subtitles", "both",
@@ -200,7 +277,7 @@ def main() -> int:
                     "on_screen_text": "Valve area < 1.0 cm2 -> Pressure overload -> Parallel sarcomere replication",
                     "subtitle_text": "Severe aortic stenosis elevates left ventricular afterload and drives concentric hypertrophy.",
                     "clinical_teaching_point": "Laplace law compensation preserves wall stress initially.",
-                    "visual_directive": "Animated PV loop shifting upward with peak LVP > 180 mmHg.",
+                    "visual_directive": "Animated PV loop shifting upward with peak LVP > 180 mmHg. </script> safe check.",
                     "callouts": ["AVA < 1.0 cm2", "Mean Gradient >= 40 mmHg", "Concentric Hypertrophy"],
                     "citation_tag": "ACC/AHA VHD Guideline",
                 },
@@ -227,13 +304,18 @@ def main() -> int:
         assert (proj_a / "build" / "previews" / "S01.png").exists()
         assert (proj_a / "build" / "previews" / "S02.png").exists()
 
-        # Build text + image storyboard preview
+        # Build text + image storyboard preview & verify HTML/script escaping + compact JPEG data URIs
         run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_a)])
         assert (proj_a / "storyboard.md").exists()
-        assert (proj_a / "storyboard_viewer.html").exists()
+        html_text = (proj_a / "storyboard_viewer.html").read_text(encoding="utf-8")
+        assert "<\\/script>" in html_text, "Expected </script> to be escaped in JSON payload!"
+        assert "data:image/jpeg;base64," in html_text, "Expected compact JPEG data URI in storyboard_viewer.html!"
 
         # Verify Gate 2 blocks unapproved rendering!
         run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_a)], expect_ok=False)
+
+        # Verify unknown --scenes ID fails cleanly
+        run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_a), "--scenes", "S99"], expect_ok=False)
 
         # Approve Gate 2 and render
         run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_a), "--approve"])
@@ -242,6 +324,14 @@ def main() -> int:
         # Verify SHA-256 scene caching skips unchanged scenes on re-run
         res_skip = run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_a)])
         assert "0 rendered, 2 cached/skipped" in res_skip.stdout
+
+        # Verify editing S02 + running storyboard_build.py INVALIDATES S02 cache (no cache poisoning!)
+        sb_edit = json.loads((proj_a / "storyboard.json").read_text(encoding="utf-8"))
+        sb_edit["scenes"][1]["title"] = "Subendocardial Ischemia — Revised"
+        (proj_a / "storyboard.json").write_text(json.dumps(sb_edit, indent=2), encoding="utf-8")
+        run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_a), "--approve"])
+        res_partial = run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_a)])
+        assert "1 rendered, 1 cached/skipped" in res_partial.stdout, f"Expected S02 re-render after edit, got: {res_partial.stdout}"
 
         # Subtitles, mastering & automated QA gate
         run([sys.executable, str(SCRIPTS / "subtitle_engine.py"), str(proj_a)])

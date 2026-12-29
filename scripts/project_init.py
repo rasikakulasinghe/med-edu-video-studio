@@ -18,6 +18,11 @@ from common import (
 )
 
 
+def safe_copy(src: Path, dst: Path) -> None:
+    if src.resolve() != dst.resolve():
+        shutil.copy2(src, dst)
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Initialize a postgraduate medical educational video project."
@@ -67,6 +72,10 @@ def main() -> int:
     args = parse_args()
     project_dir = Path(args.project_dir).resolve()
 
+    if args.duration <= 0 or args.duration > 3600:
+        print(f"ERROR: --duration must be between 1 and 3600 seconds (got {args.duration}).", file=sys.stderr)
+        return 2
+
     if args.aspect == "16:9":
         width, height = 1920, 1080
     else:
@@ -89,6 +98,22 @@ def main() -> int:
         print(f"ERROR: Brand kit '{args.brand}' not found. Run brand_kit.py list.", file=sys.stderr)
         return 2
 
+    if args.script_file:
+        src_script = Path(args.script_file).resolve()
+        if not src_script.is_file():
+            print(f"ERROR: Script file not found: {src_script}", file=sys.stderr)
+            return 2
+    else:
+        src_script = None
+
+    if args.audio_file:
+        src_audio = Path(args.audio_file).resolve()
+        if not src_audio.is_file():
+            print(f"ERROR: Audio file not found: {src_audio}", file=sys.stderr)
+            return 2
+    else:
+        src_audio = None
+
     for sub in (
         "assets/stills",
         "assets/broll",
@@ -102,28 +127,20 @@ def main() -> int:
     ):
         (project_dir / sub).mkdir(parents=True, exist_ok=True)
 
-    shutil.copy2(brand_path, project_dir / "brand.json")
+    safe_copy(brand_path, project_dir / "brand.json")
 
     has_script = False
-    if args.script_file:
-        src = Path(args.script_file).resolve()
-        if not src.exists():
-            print(f"ERROR: Script file not found: {src}", file=sys.stderr)
-            return 2
-        shutil.copy2(src, project_dir / "script.txt")
+    if src_script is not None:
+        safe_copy(src_script, project_dir / "script.txt")
         has_script = True
     elif not (project_dir / "script.txt").exists():
         (project_dir / "script.txt").write_text("", encoding="utf-8")
 
     source_audio: list[str] = []
     has_audio = False
-    if args.audio_file:
-        src_audio = Path(args.audio_file).resolve()
-        if not src_audio.exists():
-            print(f"ERROR: Audio file not found: {src_audio}", file=sys.stderr)
-            return 2
+    if src_audio is not None:
         dst_audio = project_dir / "assets" / "audio" / src_audio.name
-        shutil.copy2(src_audio, dst_audio)
+        safe_copy(src_audio, dst_audio)
         source_audio.append(str(dst_audio.relative_to(project_dir)))
         has_audio = True
 

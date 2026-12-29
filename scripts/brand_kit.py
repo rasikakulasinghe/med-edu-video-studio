@@ -14,8 +14,10 @@ from common import (
     contrast_ratio,
     find_brand_kit,
     hex_to_rgb,
+    is_valid_hex_color,
     load_json,
     load_project,
+    load_ttf_font,
     save_json,
     save_project,
     slugify,
@@ -49,6 +51,18 @@ def cmd_new(args: argparse.Namespace) -> int:
     if base_path is None:
         print(f"ERROR: Base preset '{args.base}' not found.", file=sys.stderr)
         return 2
+
+    for flag, val in (("--bg", args.bg), ("--accent", args.accent), ("--accent2", args.accent2), ("--text", args.text)):
+        if val and not is_valid_hex_color(val):
+            print(f"ERROR: Invalid hex color for {flag}: '{val}' (expected #RRGGBB or #RGB).", file=sys.stderr)
+            return 2
+
+    if args.logo:
+        logo_path = Path(args.logo).resolve()
+        if not logo_path.is_file():
+            print(f"ERROR: Logo file not found: {logo_path}", file=sys.stderr)
+            return 2
+
     kit = load_json(base_path)
     kit["id"] = kit_id
     kit["name"] = args.name
@@ -82,9 +96,19 @@ def cmd_preview(args: argparse.Namespace) -> int:
         print(f"ERROR: Brand kit '{args.kit_id}' not found.", file=sys.stderr)
         return 2
     kit = load_json(path)
-    pal = kit["palette"]
-    ratio_primary = contrast_ratio(pal["text_primary"], pal["background"])
-    ratio_accent = contrast_ratio(pal["accent_primary"], pal["background"])
+    pal = kit.get("palette", {})
+    bg = pal.get("background", "#0B1220")
+    surface = pal.get("surface", "#131F33")
+    text_primary = pal.get("text_primary", "#F1F5F9")
+    text_secondary = pal.get("text_secondary", "#CBD5E1")
+    accent_primary = pal.get("accent_primary", "#38BDF8")
+    accent_secondary = pal.get("accent_secondary", "#F59E0B")
+    grid_line = pal.get("grid_line", "#1E293B")
+    positive = pal.get("clinical_positive", "#34D399")
+    alert = pal.get("clinical_alert", "#F87171")
+
+    ratio_primary = contrast_ratio(text_primary, bg)
+    ratio_accent = contrast_ratio(accent_primary, bg)
 
     out_path = Path(args.out).resolve() if args.out else Path(f"{args.kit_id}_preview.png").resolve()
     try:
@@ -95,44 +119,56 @@ def cmd_preview(args: argparse.Namespace) -> int:
         return 0
 
     w, h = 1280, 720
-    img = Image.new("RGB", (w, h), hex_to_rgb(pal["background"]))
+    img = Image.new("RGB", (w, h), hex_to_rgb(bg))
     draw = ImageDraw.Draw(img)
 
-    # Surface card
-    draw.rounded_rectangle([64, 64, w - 64, h - 64], radius=20, fill=hex_to_rgb(pal["surface"]), outline=hex_to_rgb(pal["grid_line"]), width=2)
-    # Accent bar
-    draw.rectangle([64, 64, w - 64, 78], fill=hex_to_rgb(pal["accent_primary"]))
+    f_tag = load_ttf_font(18, bold=True)
+    f_title = load_ttf_font(34, bold=True)
+    f_body = load_ttf_font(18)
+    f_small = load_ttf_font(15)
 
-    draw.text((104, 112), f"MEDICAL BRAND KIT PREVIEW  |  {kit['name'].upper()}", fill=hex_to_rgb(pal["accent_primary"]))
-    draw.text((104, 156), kit.get("institution_name", "Postgraduate Medical Education"), fill=hex_to_rgb(pal["text_primary"]))
-    draw.text((104, 196), kit.get("description", ""), fill=hex_to_rgb(pal["text_secondary"]))
+    draw.rounded_rectangle([64, 64, w - 64, h - 64], radius=20, fill=hex_to_rgb(surface), outline=hex_to_rgb(grid_line), width=2)
+    draw.rectangle([64, 64, w - 64, 78], fill=hex_to_rgb(accent_primary))
+
+    draw.text((104, 102), f"MEDICAL BRAND KIT PREVIEW  |  {kit.get('name', args.kit_id).upper()}", fill=hex_to_rgb(accent_primary), font=f_tag)
+    draw.text((104, 140), kit.get("institution_name", "Postgraduate Medical Education"), fill=hex_to_rgb(text_primary), font=f_title)
+    draw.text((104, 192), kit.get("description", "")[:92], fill=hex_to_rgb(text_secondary), font=f_body)
     draw.text(
-        (104, 240),
+        (104, 232),
         f"WCAG Contrast Audit: Primary Text {ratio_primary}:1 ({'PASS' if ratio_primary >= 4.5 else 'FAIL'})  |  Accent {ratio_accent}:1 ({'PASS' if ratio_accent >= 3.0 else 'WARN'})",
-        fill=hex_to_rgb(pal["clinical_positive"] if ratio_primary >= 4.5 else pal["clinical_alert"]),
+        fill=hex_to_rgb(positive if ratio_primary >= 4.5 else alert),
+        font=f_body,
     )
 
+    logo_path = kit.get("logo_path")
+    if logo_path and Path(logo_path).is_file():
+        try:
+            logo = Image.open(logo_path).convert("RGBA")
+            logo.thumbnail((110, 110))
+            img.paste(logo, (w - 200, 100), logo)
+        except Exception:
+            pass
+
     swatches = [
-        ("Background", pal["background"]),
-        ("Surface", pal["surface"]),
-        ("Text Primary", pal["text_primary"]),
-        ("Accent 1", pal["accent_primary"]),
-        ("Accent 2", pal["accent_secondary"]),
-        ("Alert", pal["clinical_alert"]),
-        ("Positive", pal["clinical_positive"]),
+        ("Background", bg),
+        ("Surface", surface),
+        ("Text Primary", text_primary),
+        ("Accent 1", accent_primary),
+        ("Accent 2", accent_secondary),
+        ("Alert", alert),
+        ("Positive", positive),
     ]
     x = 104
     for label, color in swatches:
-        draw.rounded_rectangle([x, 310, x + 135, 430], radius=12, fill=hex_to_rgb(color), outline=hex_to_rgb(pal["grid_line"]), width=2)
-        draw.text((x, 444), label, fill=hex_to_rgb(pal["text_primary"]))
-        draw.text((x, 466), color, fill=hex_to_rgb(pal["text_secondary"]))
+        draw.rounded_rectangle([x, 300, x + 135, 420], radius=12, fill=hex_to_rgb(color), outline=hex_to_rgb(grid_line), width=2)
+        draw.text((x, 434), label, fill=hex_to_rgb(text_primary), font=f_small)
+        draw.text((x, 458), color, fill=hex_to_rgb(text_secondary), font=f_small)
         x += 155
 
-    # Data series bar
-    draw.text((104, 520), "Okabe-Ito / Clinical Data Series:", fill=hex_to_rgb(pal["text_secondary"]))
+    draw.text((104, 514), "Okabe-Ito / Clinical Data Series:", fill=hex_to_rgb(text_secondary), font=f_body)
     dx = 104
     for color in pal.get("data_series", []):
-        draw.rounded_rectangle([dx, 550, dx + 140, 595], radius=8, fill=hex_to_rgb(color))
+        draw.rounded_rectangle([dx, 550, dx + 140, 598], radius=8, fill=hex_to_rgb(color))
         dx += 156
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -150,7 +186,9 @@ def cmd_apply(args: argparse.Namespace) -> int:
         return 2
     project_dir = Path(args.project_dir).resolve()
     project = load_project(project_dir)
-    shutil.copy2(kit_path, project_dir / "brand.json")
+    dst = project_dir / "brand.json"
+    if kit_path.resolve() != dst.resolve():
+        shutil.copy2(kit_path, dst)
     project["brand_kit"] = args.kit_id
     save_project(project_dir, project)
     print(f"Applied brand kit '{args.kit_id}' to {project_dir}")

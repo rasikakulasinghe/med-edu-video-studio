@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 import textwrap
 from pathlib import Path
 from typing import Any
@@ -34,18 +35,33 @@ def fmt_ass_time(seconds: float) -> str:
 
 def hex_to_ass_bgr(hex_color: str, alpha_hex: str = "00") -> str:
     c = hex_color.strip().lstrip("#")
+    if len(c) == 3:
+        c = "".join(ch * 2 for ch in c)
     if len(c) != 6:
+        return f"&H{alpha_hex}FFFFFF"
+    try:
+        int(c, 16)
+    except ValueError:
         return f"&H{alpha_hex}FFFFFF"
     r, g, b = c[0:2], c[2:4], c[4:6]
     return f"&H{alpha_hex}{b}{g}{r}".upper()
 
 
-def wrap_caption(text: str, max_chars: int, max_lines: int) -> list[str]:
-    lines = textwrap.wrap(text.strip(), width=max_chars)
-    if len(lines) <= max_lines:
-        return lines
-    # Chunk into balanced multi-cue pieces handled by caller; here truncate safely if single cue
-    return lines[:max_lines]
+def _escape_ass_line(line: str) -> str:
+    return line.replace("\\", r"\\").replace("{", "(").replace("}", ")")
+
+
+def _word_aligned_span(
+    words_in_scene: list[dict[str, Any]],
+    word_offset: int,
+    word_count: int,
+) -> tuple[float, float] | None:
+    if not words_in_scene or word_count <= 0:
+        return None
+    end_idx = min(len(words_in_scene) - 1, word_offset + word_count - 1)
+    if word_offset >= len(words_in_scene):
+        return None
+    return float(words_in_scene[word_offset]["start"]), float(words_in_scene[end_idx]["end"])
 
 
 def build_cues_from_scenes(
@@ -54,9 +70,12 @@ def build_cues_from_scenes(
     max_lines: int,
     glossary_terms: list[str],
     lock_glossary: bool,
+    word_timings: list[dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
     cues: list[dict[str, Any]] = []
     corrections = 0
+    all_words = word_timings or []
+
     for sc in scenes:
         raw = (sc.get("subtitle_text") or sc.get("narration") or sc.get("on_screen_text") or "").strip()
         if not raw:
@@ -65,16 +84,55 @@ def build_cues_from_scenes(
             raw, changes = correct_text_with_glossary(raw, glossary_terms)
             corrections += len(changes)
         start = float(sc["start_sec"])
-        dur = float(sc["duration_sec"])
+        dur = max(0.2, float(sc["duration_sec"]))
+        scene_end = start + dur
+
         wrapped_all = textwrap.wrap(raw, width=max_chars)
         groups = [wrapped_all[i : i + max_lines] for i in range(0, len(wrapped_all), max_lines)]
         if not groups:
             continue
-        slice_dur = dur / len(groups)
-        for idx, grp in enumerate(groups):
-            c_start = start + idx * slice_dur
-            c_end = min(start + dur, c_start + slice_dur - 0.04)
-            cues.append({"start": round(c_start, 3), "end": round(max(c_start + 0.3, c_end), 3), "lines": grp})
+
+        # Check if word-level timings exist within this scene's window and match group word counts reasonably
+        scene_words = [w for w in all_words if start - 0.15 <= float(w.get("start", -1)) < scene_end]
+        total_group_words = sum(len(" ".join(g).split()) for g in groups)
+        use_word_sync = (
+            len(scene_words) >= 2
+            and total_group_words > 0
+            and abs(len(scene_words) - total_group_words) <= max(2, int(total_group_words * 0.25))
+        )
+
+        if use_word_sync:
+            w_cursor = 0
+            for idx, grp in enumerate(groups):
+                g_words = max(1, len(" ".join(grp).split()))
+                span = _word_aligned_span(scene_words, w_cursor, g_words)
+                w_cursor += g_words
+                if span is not None:
+                    c_start = max(start, span[0])
+                    c_end = min(scene_end, max(c_start + 0.15, span[1]))
+                else:
+                    c_start = cues[-1]["end"] + 0.02 if cues else start
+                    c_end = scene_end
+                cues.append({"start": round(c_start, 3), "end": round(c_end, 3), "lines": grp})
+        else:
+            # Character-weighted duration allocation so short tail cues are not stretched awkwardly
+            weights = [max(4, sum(len(line) for line in grp)) for grp in groups]
+            total_wt = sum(weights)
+            cursor = start
+            for idx, (grp, wt) in enumerate(zip(groups, weights)):
+                slice_dur = dur * (wt / total_wt)
+                c_start = cursor
+                next_start = scene_end if idx == len(groups) - 1 else (cursor + slice_dur)
+                gap = 0.04 if (next_start - c_start) > 0.25 else 0.01
+                c_end = max(c_start + 0.05, min(scene_end, next_start - gap))
+                cues.append({"start": round(c_start, 3), "end": round(c_end, 3), "lines": grp})
+                cursor = next_start
+
+    # Enforce strict monotonic non-overlapping cue boundaries
+    for i in range(len(cues) - 1):
+        if cues[i]["end"] >= cues[i + 1]["start"]:
+            cues[i]["end"] = round(max(cues[i]["start"] + 0.05, cues[i + 1]["start"] - 0.02), 3)
+
     return cues, corrections
 
 
@@ -95,22 +153,30 @@ def main() -> int:
     glossary_path = project_dir / "glossary.json"
     terms = load_json(glossary_path).get("terms", []) if glossary_path.exists() else []
 
+    words_path = project_dir / "build" / "words.json"
+    word_timings = []
+    if words_path.exists():
+        wdata = load_json(words_path)
+        if wdata.get("source") == "whisper":
+            word_timings = wdata.get("words", [])
+
     sb_path = project_dir / "storyboard.json"
     scenes = load_json(sb_path).get("scenes", []) if sb_path.exists() else project.get("scenes", [])
     if not scenes:
-        print("ERROR: No scenes found in storyboard.json or project.json.")
+        print("ERROR: No scenes found in storyboard.json or project.json.", file=sys.stderr)
         return 2
 
     max_chars = int(sub_cfg.get("max_chars_per_line", 42))
     max_lines = int(sub_cfg.get("max_lines", 2))
     lock_glossary = bool(sub_cfg.get("glossary_lock", True))
 
-    cues, corrections = build_cues_from_scenes(scenes, max_chars, max_lines, terms, lock_glossary)
+    cues, corrections = build_cues_from_scenes(
+        scenes, max_chars, max_lines, terms, lock_glossary, word_timings=word_timings
+    )
 
     out_dir = project_dir / "output"
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # SRT
     srt_lines: list[str] = []
     for idx, cue in enumerate(cues, 1):
         srt_lines.append(str(idx))
@@ -120,7 +186,6 @@ def main() -> int:
     srt_path = out_dir / "subtitles.srt"
     srt_path.write_text("\n".join(srt_lines), encoding="utf-8")
 
-    # VTT
     vtt_lines = ["WEBVTT", ""]
     for cue in cues:
         vtt_lines.append(f"{fmt_vtt_time(cue['start'])} --> {fmt_vtt_time(cue['end'])}")
@@ -129,7 +194,6 @@ def main() -> int:
     vtt_path = out_dir / "subtitles.vtt"
     vtt_path.write_text("\n".join(vtt_lines), encoding="utf-8")
 
-    # Styled ASS for burned-in rendering
     w = int(project["video"]["width"])
     h = int(project["video"]["height"])
     is_vertical = project["video"]["aspect_ratio"] == "9:16"
@@ -154,7 +218,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     ass_events = []
     for cue in cues:
-        text_escaped = "\\N".join(cue["lines"]).replace("{", "(").replace("}", ")")
+        text_escaped = "\\N".join(_escape_ass_line(line) for line in cue["lines"])
         ass_events.append(
             f"Dialogue: 0,{fmt_ass_time(cue['start'])},{fmt_ass_time(cue['end'])},MedicalCaption,,0,0,0,,{text_escaped}"
         )

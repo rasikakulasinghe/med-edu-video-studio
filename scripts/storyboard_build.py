@@ -5,7 +5,10 @@ from __future__ import annotations
 
 import argparse
 import base64
+import html
+import io
 import json
+import sys
 import textwrap
 from pathlib import Path
 from typing import Any
@@ -16,11 +19,16 @@ from common import (
     load_brand_kit,
     load_json,
     load_project,
+    load_ttf_font,
     save_json,
     save_project,
     scene_content_hash,
     utc_now,
 )
+
+
+def _md_cell(value: str) -> str:
+    return (value or "").replace("\n", " ").replace("|", "\\|").strip()
 
 
 def render_fallback_preview_still(
@@ -39,23 +47,28 @@ def render_fallback_preview_still(
     img = Image.new("RGB", (w, h), hex_to_rgb(pal["background"]))
     draw = ImageDraw.Draw(img)
 
-    # Subtle grid
+    f_head = load_ttf_font(18 if is_vert else 20, bold=True)
+    f_tag = load_ttf_font(14, bold=True)
+    f_body = load_ttf_font(16)
+    f_chip = load_ttf_font(14, bold=True)
+    f_small = load_ttf_font(14)
+
     grid_rgb = hex_to_rgb(pal.get("grid_line", "#1E293B"))
     for gx in range(0, w, 48):
         draw.line([(gx, 0), (gx, h)], fill=grid_rgb, width=1)
     for gy in range(0, h, 48):
         draw.line([(0, gy), (w, gy)], fill=grid_rgb, width=1)
 
-    # Top header bar
     draw.rectangle([0, 0, w, 54], fill=hex_to_rgb(pal["surface"]))
     draw.rectangle([0, 52, w, 56], fill=hex_to_rgb(pal["accent_primary"]))
     mode_tag = scene.get("engine_override") or project["video"]["mode"]
-    draw.text((24, 18), f"{scene['scene_id']}  |  {scene['title']}", fill=hex_to_rgb(pal["text_primary"]))
-    draw.text((w - 220, 18), f"{mode_tag} · {scene['duration_sec']}s", fill=hex_to_rgb(pal["accent_primary"]))
+    title_clip = scene["title"][:32] if is_vert else scene["title"][:52]
+    draw.text((20, 15), f"{scene['scene_id']} | {title_clip}", fill=hex_to_rgb(pal["text_primary"]), font=f_head)
+    badge_txt = f"{mode_tag} · {scene['duration_sec']}s"
+    draw.text((max(20, w - 210), 18), badge_txt[:26], fill=hex_to_rgb(pal["accent_primary"]), font=f_tag)
 
-    # Optional asset thumbnail in visual stage area
-    stage_box = [28, 74, w - 28, int(h * 0.68)]
-    draw.rounded_rectangle(stage_box, radius=14, fill=hex_to_rgb(pal["surface"]), outline=hex_to_rgb(pal["grid_line"]), width=2)
+    stage_box = [24, 72, w - 24, int(h * 0.68)]
+    draw.rounded_rectangle(stage_box, radius=14, fill=hex_to_rgb(pal["surface"]), outline=hex_to_rgb(pal.get("grid_line", "#1E293B")), width=2)
 
     asset_rel = scene.get("asset_path")
     asset_placed = False
@@ -77,51 +90,76 @@ def render_fallback_preview_still(
                 pass
 
     if not asset_placed:
-        # Render structured visual directive + callout chips inside stage
-        y_cur = stage_box[1] + 22
-        draw.text((stage_box[0] + 20, y_cur), "VISUAL FRAME PREVIEW:", fill=hex_to_rgb(pal["accent_secondary"]))
+        y_cur = stage_box[1] + 20
+        draw.text((stage_box[0] + 20, y_cur), "VISUAL FRAME PREVIEW", fill=hex_to_rgb(pal["accent_secondary"]), font=f_tag)
         y_cur += 26
-        for line in textwrap.wrap(scene.get("visual_directive", ""), width=54 if is_vert else 92)[:8]:
-            draw.text((stage_box[0] + 20, y_cur), line, fill=hex_to_rgb(pal["text_primary"]))
-            y_cur += 20
+        for line in textwrap.wrap(scene.get("visual_directive", ""), width=42 if is_vert else 74)[:7]:
+            draw.text((stage_box[0] + 20, y_cur), line, fill=hex_to_rgb(pal["text_primary"]), font=f_body)
+            y_cur += 23
         callouts = scene.get("callouts", [])
         if callouts:
-            y_cur += 14
-            draw.text((stage_box[0] + 20, y_cur), "ANATOMICAL / CLINICAL CALLOUTS:", fill=hex_to_rgb(pal["accent_primary"]))
+            y_cur += 12
+            draw.text((stage_box[0] + 20, y_cur), "ANATOMICAL / CLINICAL CALLOUTS", fill=hex_to_rgb(pal["accent_primary"]), font=f_tag)
             y_cur += 24
             cx = stage_box[0] + 20
             for callout in callouts[:6]:
-                cw = min(240, max(96, len(callout) * 8 + 24))
+                label = callout[:30]
+                cw = min(stage_box[2] - stage_box[0] - 40, max(100, len(label) * 9 + 24))
                 if cx + cw > stage_box[2] - 20:
                     cx = stage_box[0] + 20
-                    y_cur += 34
-                draw.rounded_rectangle([cx, y_cur, cx + cw, y_cur + 26], radius=6, fill=hex_to_rgb(pal["surface_alt"]), outline=hex_to_rgb(pal["accent_primary"]), width=1)
-                draw.text((cx + 10, y_cur + 6), callout[:28], fill=hex_to_rgb(pal["text_primary"]))
+                    y_cur += 36
+                if y_cur + 28 > stage_box[3] - 12:
+                    break
+                draw.rounded_rectangle(
+                    [cx, y_cur, cx + cw, y_cur + 28],
+                    radius=6,
+                    fill=hex_to_rgb(pal.get("surface_alt", pal["surface"])),
+                    outline=hex_to_rgb(pal["accent_primary"]),
+                    width=1,
+                )
+                draw.text((cx + 10, y_cur + 6), label, fill=hex_to_rgb(pal["text_primary"]), font=f_chip)
                 cx += cw + 10
 
-    # Lower third / subtitle preview strip
     sub_top = int(h * 0.72)
-    draw.rounded_rectangle([28, sub_top, w - 28, h - 24], radius=12, fill=hex_to_rgb(pal["surface_alt"]), outline=hex_to_rgb(pal["grid_line"]), width=1)
+    draw.rounded_rectangle(
+        [24, sub_top, w - 24, h - 22],
+        radius=12,
+        fill=hex_to_rgb(pal.get("surface_alt", pal["surface"])),
+        outline=hex_to_rgb(pal.get("grid_line", "#1E293B")),
+        width=1,
+    )
     caption_text = scene.get("subtitle_text") or scene.get("narration") or scene.get("on_screen_text") or ""
-    y_sub = sub_top + 16
-    draw.text((44, y_sub), f"SUBTITLE / NARRATION ({project['subtitles']['mode']}):", fill=hex_to_rgb(pal["accent_primary"]))
-    y_sub += 22
-    for line in textwrap.wrap(caption_text, width=48 if is_vert else 88)[:4]:
-        draw.text((44, y_sub), line, fill=hex_to_rgb(pal["text_primary"]))
-        y_sub += 19
+    y_sub = sub_top + 14
+    draw.text((40, y_sub), f"SUBTITLE / NARRATION ({project['subtitles']['mode']})", fill=hex_to_rgb(pal["accent_primary"]), font=f_tag)
+    y_sub += 24
+    for line in textwrap.wrap(caption_text, width=40 if is_vert else 72)[:3]:
+        draw.text((40, y_sub), line, fill=hex_to_rgb(pal["text_primary"]), font=f_small)
+        y_sub += 21
     if scene.get("citation_tag") and project["clinical"].get("show_on_screen_citations"):
-        draw.text((44, h - 46), f"Source: {scene['citation_tag']}", fill=hex_to_rgb(pal["accent_secondary"]))
+        draw.text((40, h - 46), f"Source: {scene['citation_tag']}", fill=hex_to_rgb(pal["accent_secondary"]), font=f_tag)
 
     out_png.parent.mkdir(parents=True, exist_ok=True)
     img.save(out_png)
 
 
-def file_to_data_uri(path: Path) -> str | None:
+def file_to_data_uri(path: Path, max_dim: int = 768) -> str | None:
+    """Encode preview image as a compact JPEG data URI so multi-scene HTML viewers stay lightweight."""
     if not path.exists():
         return None
-    mime = "image/jpeg" if path.suffix.lower() in {".jpg", ".jpeg"} else "image/png"
-    b64 = base64.b64encode(path.read_bytes()).decode("ascii")
-    return f"data:{mime};base64,{b64}"
+    try:
+        from PIL import Image
+
+        with Image.open(path) as im:
+            rgb = im.convert("RGB")
+            rgb.thumbnail((max_dim, max_dim))
+            buf = io.BytesIO()
+            rgb.save(buf, format="JPEG", quality=82, optimize=True)
+            b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+            return f"data:image/jpeg;base64,{b64}"
+    except Exception:
+        mime = "image/jpeg" if path.suffix.lower() in {".jpg", ".jpeg"} else "image/png"
+        b64 = base64.b64encode(path.read_bytes()).decode("ascii")
+        return f"data:{mime};base64,{b64}"
 
 
 def main() -> int:
@@ -137,20 +175,29 @@ def main() -> int:
 
     sb_path = project_dir / "storyboard.json"
     if not sb_path.exists():
-        raise FileNotFoundError(f"storyboard.json not found in {project_dir}")
+        print(f"ERROR: storyboard.json not found in {project_dir}", file=sys.stderr)
+        return 2
     sb = load_json(sb_path)
     scenes: list[dict[str, Any]] = sb.get("scenes", [])
     if not scenes:
-        raise ValueError("storyboard.json contains no scenes.")
+        print("ERROR: storyboard.json contains no scenes.", file=sys.stderr)
+        return 2
 
-    # Recalculate sequential start_sec & content hashes
     cursor = 0.0
     viewer_scenes: list[dict[str, Any]] = []
     for sc in scenes:
+        dur = float(sc.get("duration_sec", 0))
+        if dur <= 0:
+            print(f"ERROR: Scene {sc.get('scene_id', '?')} has invalid duration_sec={dur}.", file=sys.stderr)
+            return 2
         sc["start_sec"] = round(cursor, 3)
-        dur = float(sc["duration_sec"])
         cursor += dur
-        sc["content_hash"] = scene_content_hash(sc, project)
+        new_hash = scene_content_hash(sc, project, project_dir)
+        prev_rendered_hash = sc.get("rendered_hash") or sc.get("content_hash")
+        sc["content_hash"] = new_hash
+        # Invalidate render_status if scene spec changed since last render (prevents stale cache skips!)
+        if sc.get("render_status") == "rendered" and prev_rendered_hash != new_hash:
+            sc["render_status"] = "previewed"
 
         preview_rel = sc.get("preview_image") or f"build/previews/{sc['scene_id']}.png"
         preview_abs = project_dir / preview_rel
@@ -191,18 +238,18 @@ def main() -> int:
     ]
     for sc in scenes:
         end_s = sc["start_sec"] + float(sc["duration_sec"])
-        txt = (sc.get("narration") or sc.get("on_screen_text") or "").replace("\n", " ")
-        vis = sc.get("visual_directive", "").replace("\n", " ")
-        callouts = ", ".join(sc.get("callouts", []))
+        txt = _md_cell(sc.get("narration") or sc.get("on_screen_text") or "")
+        vis = _md_cell(sc.get("visual_directive", ""))
+        callouts = ", ".join(_md_cell(c) for c in sc.get("callouts", []))
         if callouts:
             vis = f"{vis} *(Callouts: {callouts})*"
         md_lines.append(
-            f"| `{sc['scene_id']}` | {sc['start_sec']:.1f}–{end_s:.1f}s | {sc['title']} | {txt} | {vis} | {sc.get('citation_tag') or '—'} | `{sc['preview_image']}` |"
+            f"| `{sc['scene_id']}` | {sc['start_sec']:.1f}–{end_s:.1f}s | {_md_cell(sc['title'])} | {txt} | {vis} | {_md_cell(sc.get('citation_tag') or '—')} | `{sc['preview_image']}` |"
         )
     md_path = project_dir / "storyboard.md"
     md_path.write_text("\n".join(md_lines) + "\n", encoding="utf-8")
 
-    # 2. Interactive HTML Viewer
+    # 2. Interactive HTML Viewer (escape </ to prevent script breakout & escape title HTML)
     template_html = (TEMPLATES_DIR / "storyboard_viewer.html").read_text(encoding="utf-8")
     payload = {
         "title": project["title"],
@@ -214,16 +261,14 @@ def main() -> int:
         "total_duration_sec": total_dur,
         "scenes": viewer_scenes,
     }
-    html_out = (
-        template_html.replace("__TITLE__", project["title"])
-        .replace("__STORYBOARD_JSON__", json.dumps(payload, ensure_ascii=False))
-    )
+    safe_json = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
+    html_out = template_html.replace("__STORYBOARD_JSON__", safe_json).replace("__TITLE__", html.escape(project["title"]))
     html_path = project_dir / "storyboard_viewer.html"
     html_path.write_text(html_out, encoding="utf-8")
 
     print(f"Storyboard built: {len(scenes)} scenes ({total_dur:.1f}s)")
     print(f"  Markdown : {md_path}")
-    print(f"  HTML View: {html_path}")
+    print(f"  HTML View: {html_path} ({html_path.stat().st_size // 1024} KB)")
     if args.approve:
         print("  Gate 2   : APPROVED in project.json")
     return 0
