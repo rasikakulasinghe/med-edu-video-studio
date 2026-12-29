@@ -143,6 +143,10 @@
           "clinical_teaching_point": { "type": "string" },
           "visual_directive": { "type": "string" },
           "engine_override": { "type": ["string", "null"] },
+          "anatomy_preset": {
+            "type": ["string", "null"],
+            "enum": ["heart", "vessel", "biliary", "brain", "kidney", "nephron", "lung", "synapse", "neuron", "cell", null]
+          },
           "asset_path": { "type": ["string", "null"] },
           "asset_source": { "type": "string" },
           "callouts": { "type": "array", "items": { "type": "string" } },

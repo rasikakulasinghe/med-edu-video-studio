@@ -2,6 +2,7 @@ import React from "react";
 import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
 
 export interface MedicalSceneProps {
+  sceneId?: string;
   title: string;
   chapter?: string;
   onScreenText?: string;
@@ -13,9 +14,14 @@ export interface MedicalSceneProps {
   surfaceColor?: string;
   textColor?: string;
   institution?: string;
+  durationSec?: number;
+  fps?: number;
+  width?: number;
+  height?: number;
 }
 
 export const MedicalScene: React.FC<MedicalSceneProps> = ({
+  sceneId = "",
   title,
   chapter = "CLINICAL MECHANISM",
   onScreenText = "",
@@ -66,7 +72,7 @@ export const MedicalScene: React.FC<MedicalSceneProps> = ({
         }}
       >
         <div style={{ fontSize: 22, fontWeight: 700, letterSpacing: 1.6, color: accentColor, textTransform: "uppercase" }}>
-          {chapter}
+          {sceneId ? `${chapter} · ${sceneId}` : chapter}
         </div>
         <div style={{ fontSize: isVertical ? 48 : 54, fontWeight: 700, lineHeight: 1.15 }}>{title}</div>
         {onScreenText ? (

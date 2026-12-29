@@ -85,6 +85,7 @@ def scene_content_hash(scene: dict[str, Any], project: dict[str, Any]) -> str:
         "clinical_teaching_point": scene.get("clinical_teaching_point"),
         "visual_directive": scene.get("visual_directive"),
         "engine_override": scene.get("engine_override"),
+        "anatomy_preset": scene.get("anatomy_preset"),
         "asset_path": scene.get("asset_path"),
         "callouts": scene.get("callouts", []),
         "citation_tag": scene.get("citation_tag"),

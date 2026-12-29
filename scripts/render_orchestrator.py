@@ -240,30 +240,100 @@ def render_broll_scene(
     )
 
 
-def try_remotion_scene(scene: dict[str, Any], project_dir: Path, out_mp4: Path, has_gpu: bool) -> bool:
+def build_remotion_scene_props(
+    scene: dict[str, Any],
+    project: dict[str, Any],
+    brand: dict[str, Any],
+) -> dict[str, Any]:
+    """Build per-scene MedicalSceneProps matching engine/remotion-template/src/MedicalScene.tsx."""
+    pal = brand["palette"]
+    show_cit = bool(project["clinical"].get("show_on_screen_citations", True))
+    return {
+        "sceneId": scene["scene_id"],
+        "title": scene["title"],
+        "chapter": scene.get("chapter") or project["clinical"]["specialty"].replace("_", " ").upper(),
+        "onScreenText": scene.get("on_screen_text") or scene.get("clinical_teaching_point") or "",
+        "callouts": scene.get("callouts", []),
+        "citationTag": scene.get("citation_tag", "") if show_cit else "",
+        "accentColor": pal["accent_primary"],
+        "secondaryAccent": pal["accent_secondary"],
+        "bgColor": pal["background"],
+        "surfaceColor": pal["surface"],
+        "textColor": pal["text_primary"],
+        "institution": brand.get("institution_name", "Postgraduate Medical Education"),
+        "durationSec": float(scene["duration_sec"]),
+        "fps": int(project["video"]["fps"]),
+        "width": int(project["video"]["width"]),
+        "height": int(project["video"]["height"]),
+    }
+
+
+def try_remotion_scene(
+    scene: dict[str, Any],
+    project: dict[str, Any],
+    brand: dict[str, Any],
+    project_dir: Path,
+    out_path: Path,
+    has_gpu: bool,
+    still_only: bool = False,
+) -> bool:
     remotion_dir = SKILL_ROOT / "engine" / "remotion-template"
     if not (remotion_dir / "node_modules" / "@remotion").exists():
         return False
     env = os.environ.copy()
     if not has_gpu:
         env["REMOTION_GL"] = "swangle"
-    cmd = [
-        "npx",
-        "remotion",
-        "render",
-        "src/index.ts",
-        "MedicalScene",
-        str(out_mp4),
-        "--props",
-        str(project_dir / "storyboard.json"),
-        "--log",
-        "error",
-    ]
-    res = subprocess.run(cmd, cwd=str(remotion_dir), env=env)
-    return res.returncode == 0 and out_mp4.exists()
+
+    comp_id = "MedicalSceneVertical" if project["video"]["aspect_ratio"] == "9:16" else "MedicalScene"
+    props_file = project_dir / "build" / f".remotion_props_{scene['scene_id']}.json"
+    props_file.parent.mkdir(parents=True, exist_ok=True)
+    props = build_remotion_scene_props(scene, project, brand)
+    save_json(props_file, props)
+
+    try:
+        if still_only:
+            fps = int(project["video"]["fps"])
+            mid_frame = max(0, int(round(float(scene["duration_sec"]) * fps * 0.45)))
+            cmd = [
+                "npx",
+                "remotion",
+                "still",
+                "src/index.ts",
+                comp_id,
+                str(out_path),
+                "--props",
+                str(props_file),
+                "--frame",
+                str(mid_frame),
+                "--log",
+                "error",
+            ]
+        else:
+            cmd = [
+                "npx",
+                "remotion",
+                "render",
+                "src/index.ts",
+                comp_id,
+                str(out_path),
+                "--props",
+                str(props_file),
+                "--log",
+                "error",
+            ]
+        res = subprocess.run(cmd, cwd=str(remotion_dir), env=env)
+        return res.returncode == 0 and out_path.exists()
+    finally:
+        props_file.unlink(missing_ok=True)
 
 
-def try_3d_scene(scene: dict[str, Any], project: dict[str, Any], project_dir: Path, out_mp4: Path) -> bool:
+def try_3d_scene(
+    scene: dict[str, Any],
+    project: dict[str, Any],
+    project_dir: Path,
+    out_path: Path,
+    still_only: bool = False,
+) -> bool:
     engines = [scene["engine_override"]] if scene.get("engine_override") else project["video"].get("engines_3d", [])
     if "blender_bpy" in engines and which_any("blender"):
         blender_script = SKILL_ROOT / "engine" / "blender-anatomy" / "render_anatomy.py"
@@ -279,36 +349,147 @@ def try_3d_scene(scene: dict[str, Any], project: dict[str, Any], project_dir: Pa
                 "--scene",
                 scene["scene_id"],
                 "--out",
-                str(out_mp4),
+                str(out_path),
             ]
+            if still_only:
+                cmd.append("--still")
             res = subprocess.run(cmd)
-            if res.returncode == 0 and out_mp4.exists():
+            if res.returncode == 0 and out_path.exists():
                 return True
     if any(e in engines for e in ("open_mesh_threejs", "procedural_threejs")):
         three_script = SKILL_ROOT / "engine" / "threejs-anatomy" / "render_3d.mjs"
         if three_script.exists() and (SKILL_ROOT / "engine" / "threejs-anatomy" / "node_modules").exists():
-            cmd = ["node", str(three_script), "--project", str(project_dir), "--scene", scene["scene_id"], "--out", str(out_mp4)]
+            cmd = [
+                "node",
+                str(three_script),
+                "--project",
+                str(project_dir),
+                "--scene",
+                scene["scene_id"],
+                "--out",
+                str(out_path),
+            ]
+            if still_only:
+                cmd.append("--still")
             res = subprocess.run(cmd)
-            if res.returncode == 0 and out_mp4.exists():
+            if res.returncode == 0 and out_path.exists():
                 return True
     return False
+
+
+def render_broll_preview_still(
+    scene: dict[str, Any],
+    project: dict[str, Any],
+    project_dir: Path,
+    out_png: Path,
+    ffmpeg: str,
+) -> bool:
+    """Extract a mid-clip aspect-normalized keyframe PNG from a B-roll video asset."""
+    asset_rel = scene.get("asset_path")
+    if not asset_rel:
+        return False
+    src = Path(asset_rel)
+    if not src.is_absolute():
+        src = project_dir / asset_rel
+    if not src.exists():
+        return False
+    is_vert = project["video"]["aspect_ratio"] == "9:16"
+    pw, ph = (540, 960) if is_vert else (960, 540)
+    seek_sec = min(1.0, max(0.0, float(scene["duration_sec"]) * 0.25))
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    res = subprocess.run(
+        [
+            ffmpeg,
+            "-y",
+            "-v",
+            "error",
+            "-ss",
+            f"{seek_sec:.2f}",
+            "-i",
+            str(src),
+            "-vframes",
+            "1",
+            "-vf",
+            f"scale={pw}:{ph}:force_original_aspect_ratio=increase,crop={pw}:{ph}",
+            str(out_png),
+        ]
+    )
+    return res.returncode == 0 and out_png.exists()
+
+
+def render_scene_preview(
+    scene: dict[str, Any],
+    project: dict[str, Any],
+    brand: dict[str, Any],
+    project_dir: Path,
+    out_png: Path,
+    has_gpu: bool,
+    ffmpeg: str | None,
+) -> str:
+    """Render a single preview still PNG for Gate 2 storyboard inspection; returns engine used."""
+    from storyboard_build import render_fallback_preview_still
+
+    mode = project["video"]["mode"]
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+
+    if mode == "motion_graphic":
+        if try_remotion_scene(scene, project, brand, project_dir, out_png, has_gpu, still_only=True):
+            return "remotion_still"
+    elif mode == "3d_anatomy":
+        if try_3d_scene(scene, project, project_dir, out_png, still_only=True):
+            return "3d_viewport_still"
+    elif mode == "broll_clip" and ffmpeg:
+        if render_broll_preview_still(scene, project, project_dir, out_png, ffmpeg):
+            return "broll_keyframe"
+
+    render_fallback_preview_still(scene, project, brand, out_png, project_dir)
+    return "pillow_preview"
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Resumable scene-level render orchestrator.")
     parser.add_argument("project_dir")
     parser.add_argument("--scenes", default="", help="Comma-separated scene IDs to render (e.g., S02,S04).")
+    parser.add_argument("--preview", action="store_true", help="Render per-scene preview stills (build/previews/SXX.png) for Gate 2 review.")
     parser.add_argument("--force", action="store_true", help="Re-render even if content hash matches cached chunk.")
     parser.add_argument("--allow-unapproved", action="store_true", help="Bypass Gate 2 approval check (for smoke testing only).")
     args = parser.parse_args()
 
     ffmpeg = which_any("ffmpeg")
-    if not ffmpeg:
+    if not args.preview and not ffmpeg:
         print("ERROR: ffmpeg is required for rendering.", file=sys.stderr)
         return 2
 
     project_dir = Path(args.project_dir).resolve()
     project = load_project(project_dir)
+    brand = load_brand_kit(project_dir)
+    hw = detect_hardware()
+    sb_path = project_dir / "storyboard.json"
+    sb = load_json(sb_path)
+    scenes: list[dict[str, Any]] = sb.get("scenes", [])
+    target_ids = {s.strip() for s in args.scenes.split(",") if s.strip()} if args.scenes else None
+
+    if args.preview:
+        previewed = 0
+        for sc in scenes:
+            sid = sc["scene_id"]
+            if target_ids is not None and sid not in target_ids:
+                continue
+            prev_rel = sc.get("preview_image") or f"build/previews/{sid}.png"
+            prev_abs = project_dir / prev_rel
+            engine_used = render_scene_preview(sc, project, brand, project_dir, prev_abs, hw["has_gpu"], ffmpeg)
+            sc["preview_image"] = prev_rel
+            if sc.get("render_status", "pending") == "pending":
+                sc["render_status"] = "previewed"
+            previewed += 1
+            print(f"[PREVIEW] {sid} -> {prev_rel} ({engine_used})")
+        sb["scenes"] = scenes
+        save_json(sb_path, sb)
+        project["scenes"] = scenes
+        save_project(project_dir, project)
+        print(f"Preview generation complete: {previewed} scene still(s) written.")
+        return 0
+
     if not project["gates"].get("storyboard_approved") and not args.allow_unapproved:
         print(
             "BLOCKED (Gate 2): Storyboard has not been approved yet. "
@@ -316,13 +497,6 @@ def main() -> int:
             file=sys.stderr,
         )
         return 3
-
-    brand = load_brand_kit(project_dir)
-    hw = detect_hardware()
-    sb_path = project_dir / "storyboard.json"
-    sb = load_json(sb_path)
-    scenes: list[dict[str, Any]] = sb.get("scenes", [])
-    target_ids = {s.strip() for s in args.scenes.split(",") if s.strip()} if args.scenes else None
 
     mode = project["video"]["mode"]
     project["stage"] = "rendering"
@@ -348,7 +522,7 @@ def main() -> int:
 
         print(f"[RENDER] {sid} ({mode}, {sc['duration_sec']}s) ...")
         if mode == "motion_graphic":
-            if not try_remotion_scene(sc, project_dir, chunk_abs, hw["has_gpu"]):
+            if not try_remotion_scene(sc, project, brand, project_dir, chunk_abs, hw["has_gpu"]):
                 render_motion_card_fallback(sc, project, brand, chunk_abs, ffmpeg)
         elif mode == "still_image":
             render_still_image_scene(sc, project, brand, project_dir, chunk_abs, ffmpeg)

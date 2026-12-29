@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""End-to-end automated smoke test for med-edu-video-studio (silent + narrated modes)."""
+"""End-to-end automated smoke test for med-edu-video-studio across all 4 visual modes, --preview, asset providers, and optional live engines."""
 
 from __future__ import annotations
 
+import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -12,11 +14,12 @@ from pathlib import Path
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = SKILL_ROOT / "scripts"
+sys.path.insert(0, str(SCRIPTS))
 
 
-def run(cmd: list[str], expect_ok: bool = True) -> subprocess.CompletedProcess[str]:
+def run(cmd: list[str], expect_ok: bool = True, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     print(">>", " ".join(cmd))
-    res = subprocess.run(cmd, capture_output=True, text=True)
+    res = subprocess.run(cmd, capture_output=True, text=True, env=env)
     if res.stdout.strip():
         print(res.stdout.strip())
     if res.stderr.strip():
@@ -28,15 +31,145 @@ def run(cmd: list[str], expect_ok: bool = True) -> subprocess.CompletedProcess[s
     return res
 
 
+def test_remotion_props_contract() -> None:
+    """Verify per-scene Remotion props builder matches MedicalSceneProps contract."""
+    from render_orchestrator import build_remotion_scene_props
+
+    scene = {
+        "scene_id": "S01",
+        "chapter": "Hemodynamics",
+        "title": "Severe Aortic Stenosis",
+        "duration_sec": 4.5,
+        "on_screen_text": "AVA < 1.0 cm2",
+        "callouts": ["Peak LVP > 180 mmHg"],
+        "citation_tag": "ACC/AHA 2020",
+    }
+    project = {
+        "video": {"aspect_ratio": "9:16", "width": 1080, "height": 1920, "fps": 60},
+        "clinical": {"specialty": "cardiology", "show_on_screen_citations": True},
+    }
+    brand = {
+        "institution_name": "Medical Grand Rounds",
+        "palette": {
+            "accent_primary": "#38BDF8",
+            "accent_secondary": "#F59E0B",
+            "background": "#0B1220",
+            "surface": "#131F33",
+            "text_primary": "#F1F5F9",
+        },
+    }
+    props = build_remotion_scene_props(scene, project, brand)
+    assert props["sceneId"] == "S01"
+    assert props["title"] == "Severe Aortic Stenosis"
+    assert props["durationSec"] == 4.5
+    assert props["fps"] == 60
+    assert props["width"] == 1080 and props["height"] == 1920
+    assert props["citationTag"] == "ACC/AHA 2020"
+    print("[PASS] Remotion per-scene props contract verified.")
+
+
+def test_optional_live_engines(tmp_root: Path, require_live: bool) -> None:
+    """Exercise live Remotion, Three.js, and Blender engines when installed on the host."""
+    remotion_ready = (SKILL_ROOT / "engine" / "remotion-template" / "node_modules" / "@remotion").exists()
+    three_ready = (SKILL_ROOT / "engine" / "threejs-anatomy" / "node_modules").exists()
+    blender_bin = shutil.which("blender")
+
+    if require_live and not (remotion_ready and three_ready and blender_bin):
+        raise RuntimeError(
+            f"--require-live-engines set, but missing runtimes: "
+            f"remotion={remotion_ready}, threejs={three_ready}, blender={bool(blender_bin)}"
+        )
+
+    if remotion_ready:
+        proj_rem = tmp_root / "live-remotion-vertical"
+        run([
+            sys.executable, str(SCRIPTS / "project_init.py"), str(proj_rem),
+            "--title", "Live Remotion 9:16 Test",
+            "--mode", "motion_graphic", "--aspect", "9:16", "--fps", "30", "--duration", "2",
+            "--sound", "silent", "--subtitles", "off",
+            "--specialty", "cardiology", "--brand", "clinical-dark-studio",
+        ])
+        sb = {
+            "scenes": [{
+                "scene_id": "S01", "chapter": "Test", "title": "Vertical Remotion Scene",
+                "start_sec": 0.0, "duration_sec": 2.0, "visual_directive": "Vertical card",
+                "callouts": ["1080x1920", "Dynamic Duration"],
+            }]
+        }
+        (proj_rem / "storyboard.json").write_text(json.dumps(sb, indent=2), encoding="utf-8")
+        res_prev = run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_rem), "--preview"])
+        assert "remotion_still" in res_prev.stdout
+        run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_rem), "--approve"])
+        run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_rem)])
+        print("[PASS] Live Remotion vertical still + render verified.")
+    else:
+        print("[SKIP] Live Remotion engine (engine/remotion-template/node_modules not installed).")
+
+    if three_ready:
+        proj_3d = tmp_root / "live-threejs-heart"
+        run([
+            sys.executable, str(SCRIPTS / "project_init.py"), str(proj_3d),
+            "--title", "Live Three.js Heart Preset",
+            "--mode", "3d_anatomy", "--engines", "procedural_threejs",
+            "--aspect", "16:9", "--fps", "30", "--duration", "1",
+            "--sound", "silent", "--subtitles", "off",
+            "--specialty", "cardiology", "--brand", "surgical-high-contrast",
+        ])
+        sb = {
+            "scenes": [{
+                "scene_id": "S01", "chapter": "Anatomy", "title": "Left Ventricular Hypertrophy",
+                "start_sec": 0.0, "duration_sec": 1.0, "visual_directive": "Heart cutaway",
+                "anatomy_preset": "heart", "engine_override": "procedural_threejs",
+            }]
+        }
+        (proj_3d / "storyboard.json").write_text(json.dumps(sb, indent=2), encoding="utf-8")
+        res_prev = run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_3d), "--preview"])
+        assert "3d_viewport_still" in res_prev.stdout
+        print("[PASS] Live Three.js procedural heart preset still verified.")
+    else:
+        print("[SKIP] Live Three.js engine (engine/threejs-anatomy/node_modules not installed).")
+
+    if blender_bin:
+        proj_bpy = tmp_root / "live-blender-still"
+        run([
+            sys.executable, str(SCRIPTS / "project_init.py"), str(proj_bpy),
+            "--title", "Live Blender Still",
+            "--mode", "3d_anatomy", "--engines", "blender_bpy",
+            "--aspect", "16:9", "--fps", "30", "--duration", "1",
+            "--sound", "silent", "--subtitles", "off",
+            "--specialty", "surgery", "--brand", "surgical-high-contrast",
+        ])
+        sb = {
+            "scenes": [{
+                "scene_id": "S01", "chapter": "3D", "title": "Blender Viewport Still",
+                "start_sec": 0.0, "duration_sec": 1.0, "visual_directive": "3D tissue sphere",
+                "engine_override": "blender_bpy",
+            }]
+        }
+        (proj_bpy / "storyboard.json").write_text(json.dumps(sb, indent=2), encoding="utf-8")
+        res_prev = run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_bpy), "--preview"])
+        assert "3d_viewport_still" in res_prev.stdout
+        print("[PASS] Live Blender still verified.")
+    else:
+        print("[SKIP] Live Blender engine (blender not on PATH).")
+
+
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Automated smoke test suite for med-edu-video-studio.")
+    parser.add_argument("--require-live-engines", action="store_true", help="Fail if Remotion/Three.js/Blender are not installed.")
+    args = parser.parse_args()
+
     tmp_root = Path(tempfile.mkdtemp(prefix="med_edu_smoke_"))
     try:
+        # 0. Unit check: Remotion per-scene props contract
+        test_remotion_props_contract()
+
         # 1. Brand kit list & preview
         run([sys.executable, str(SCRIPTS / "brand_kit.py"), "list"])
         run([sys.executable, str(SCRIPTS / "brand_kit.py"), "preview", "clinical-dark-studio", "--out", str(tmp_root / "brand_preview.png")])
         assert (tmp_root / "brand_preview.png").exists()
 
-        # 2. Test Case A: Silent 16:9 Motion Graphic with Burned-in + Soft Subtitles
+        # 2. Test Case A: Silent 16:9 Motion Graphic with --preview, Gate 2 block, SHA-256 cache & Burned-in + Soft Subtitles
         proj_a = tmp_root / "aortic-stenosis-silent"
         run([
             sys.executable, str(SCRIPTS / "project_init.py"), str(proj_a),
@@ -89,6 +222,11 @@ def main() -> int:
         }
         (proj_a / "storyboard.json").write_text(json.dumps(storyboard, indent=2), encoding="utf-8")
 
+        # Verify --preview works BEFORE Gate 2 approval
+        run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_a), "--preview"])
+        assert (proj_a / "build" / "previews" / "S01.png").exists()
+        assert (proj_a / "build" / "previews" / "S02.png").exists()
+
         # Build text + image storyboard preview
         run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_a)])
         assert (proj_a / "storyboard.md").exists()
@@ -114,7 +252,7 @@ def main() -> int:
         assert (proj_a / "output" / "subtitles.vtt").exists()
         assert (proj_a / "build" / "contact_sheet_final.jpg").exists()
 
-        # 3. Test Case B: Narrated + Ambient Mix (-14 LUFS) 9:16 3D Anatomy mode (fallback check)
+        # 3. Test Case B: Narrated + Ambient Mix (-14 LUFS) 9:16 3D Anatomy mode (biliary preset)
         proj_b = tmp_root / "calot-triangle-narrated"
         test_wav = tmp_root / "sample_voice.wav"
         run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=240:duration=6", "-ar", "48000", "-ac", "1", str(test_wav)])
@@ -148,17 +286,127 @@ def main() -> int:
                     "clinical_teaching_point": "Prevent common bile duct injury during laparoscopic cholecystectomy.",
                     "visual_directive": "3D biliary tree anterior-inferior oblique view with selective cutaway of hepatoduodenal ligament.",
                     "engine_override": "open_mesh_threejs",
+                    "anatomy_preset": "biliary",
                     "callouts": ["Cystic Duct", "Cystic Artery", "Common Hepatic Duct"],
                     "citation_tag": "SAGES Safe Cholecystectomy",
                 }
             ]
         }
         (proj_b / "storyboard.json").write_text(json.dumps(sb_b, indent=2), encoding="utf-8")
+        run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_b), "--preview"])
         run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_b), "--approve"])
         run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_b)])
         run([sys.executable, str(SCRIPTS / "subtitle_engine.py"), str(proj_b)])
         run([sys.executable, str(SCRIPTS / "audio_master.py"), str(proj_b)])
         run([sys.executable, str(SCRIPTS / "deliver_qa.py"), str(proj_b)])
+
+        # 4. Test Case C: still_image mode (16:9, narration_only, burned_in) with registered medical image
+        proj_c = tmp_root / "chest-xray-still"
+        from PIL import Image, ImageDraw
+
+        sample_img = tmp_root / "sample_radiograph.png"
+        im = Image.new("RGB", (1280, 720), (18, 28, 44))
+        dr = ImageDraw.Draw(im)
+        dr.ellipse([360, 120, 920, 620], outline=(180, 210, 230), width=6)
+        dr.text((480, 340), "SYNTHETIC CHEST RADIOGRAPH", fill=(226, 232, 240))
+        im.save(sample_img)
+
+        wav_c = tmp_root / "voice_c.wav"
+        run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=320:duration=4", "-ar", "48000", "-ac", "1", str(wav_c)])
+        run([
+            sys.executable, str(SCRIPTS / "project_init.py"), str(proj_c),
+            "--title", "Pneumothorax Radiographic Signs",
+            "--mode", "still_image",
+            "--aspect", "16:9", "--fps", "30", "--duration", "4",
+            "--sound", "narration_only", "--subtitles", "burned_in",
+            "--specialty", "radiology", "--brand", "academic-journal-light",
+            "--audio-file", str(wav_c),
+        ])
+        run([
+            sys.executable, str(SCRIPTS / "asset_fetch.py"), str(proj_c),
+            "--source", "register", "--kind", "stills", "--scene", "S01",
+            "--file", str(sample_img), "--license", "CC0 Synthetic", "--attribution", "Smoke Test",
+        ])
+        assert (proj_c / "assets" / "stills" / "sample_radiograph.png").exists()
+        (proj_c / "script.txt").write_text("Identify the visceral pleural line with absent peripheral lung markings.\n", encoding="utf-8")
+        run([sys.executable, str(SCRIPTS / "clinical_glossary.py"), "build", str(proj_c), "--specialty", "radiology"])
+        run([sys.executable, str(SCRIPTS / "audio_pipeline.py"), str(proj_c), "--audio", str(wav_c)])
+        sb_c = {
+            "scenes": [{
+                "scene_id": "S01",
+                "chapter": "Chest Imaging",
+                "title": "Visceral Pleural Line Sign",
+                "start_sec": 0.0,
+                "duration_sec": 4.0,
+                "narration": "Identify the visceral pleural line with absent peripheral lung markings.",
+                "subtitle_text": "Identify the visceral pleural line with absent peripheral lung markings.",
+                "visual_directive": "Slow Ken Burns zoom toward apical visceral pleural line.",
+                "asset_path": "assets/stills/sample_radiograph.png",
+                "callouts": ["Visceral Pleural Line", "Absent Lung Markings"],
+                "citation_tag": "BTS Pleural Disease Guideline",
+            }]
+        }
+        (proj_c / "storyboard.json").write_text(json.dumps(sb_c, indent=2), encoding="utf-8")
+        run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_c), "--preview"])
+        run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_c), "--approve"])
+        run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_c)])
+        run([sys.executable, str(SCRIPTS / "subtitle_engine.py"), str(proj_c)])
+        run([sys.executable, str(SCRIPTS / "audio_master.py"), str(proj_c)])
+        run([sys.executable, str(SCRIPTS / "deliver_qa.py"), str(proj_c)])
+
+        # 5. Test Case D: broll_clip mode (16:9, silent, off) with synthetic B-roll MP4 + real keyframe preview
+        proj_d = tmp_root / "ultrasound-broll"
+        sample_clip = tmp_root / "sample_broll.mp4"
+        run([
+            "ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30:duration=4",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", str(sample_clip),
+        ])
+        run([
+            sys.executable, str(SCRIPTS / "project_init.py"), str(proj_d),
+            "--title", "Point-of-Care Lung Ultrasound",
+            "--mode", "broll_clip",
+            "--aspect", "16:9", "--fps", "30", "--duration", "4",
+            "--sound", "silent", "--subtitles", "off",
+            "--specialty", "radiology", "--brand", "clinical-dark-studio",
+        ])
+        run([
+            sys.executable, str(SCRIPTS / "asset_fetch.py"), str(proj_d),
+            "--source", "register", "--kind", "broll", "--scene", "S01",
+            "--file", str(sample_clip), "--license", "CC0 Synthetic", "--attribution", "Smoke Test",
+        ])
+        sb_d = {
+            "scenes": [{
+                "scene_id": "S01",
+                "chapter": "POCUS",
+                "title": "Pleural Sliding Clip",
+                "start_sec": 0.0,
+                "duration_sec": 4.0,
+                "visual_directive": "Normalized clinical B-roll clip.",
+                "asset_path": "assets/broll/sample_broll.mp4",
+            }]
+        }
+        (proj_d / "storyboard.json").write_text(json.dumps(sb_d, indent=2), encoding="utf-8")
+        res_broll_prev = run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_d), "--preview"])
+        assert "broll_keyframe" in res_broll_prev.stdout
+        assert (proj_d / "build" / "previews" / "S01.png").exists()
+        run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_d), "--approve"])
+        run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_d)])
+        run([sys.executable, str(SCRIPTS / "audio_master.py"), str(proj_d)])
+        run([sys.executable, str(SCRIPTS / "deliver_qa.py"), str(proj_d)])
+
+        # 6. Test Case E: Asset provider CLI wiring (Pixabay, Runway, Kling fail cleanly when API keys unset)
+        clean_env = {k: v for k, v in os.environ.items() if k not in {"PIXABAY_API_KEY", "RUNWAY_API_KEY", "KLING_API_KEY"}}
+        for src_name, expected_var in [("pixabay", "PIXABAY_API_KEY"), ("runway", "RUNWAY_API_KEY"), ("kling", "KLING_API_KEY")]:
+            res = run(
+                [sys.executable, str(SCRIPTS / "asset_fetch.py"), str(proj_d), "--source", src_name, "--query", "surgical theater"],
+                expect_ok=False,
+                env=clean_env,
+            )
+            assert expected_var in res.stderr, f"Expected {expected_var} in stderr, got: {res.stderr}"
+        print("[PASS] Pixabay, Runway, and Kling CLI provider wiring verified.")
+
+        # 7. Optional live engine checks (Remotion, Three.js, Blender)
+        test_optional_live_engines(tmp_root, require_live=args.require_live_engines)
 
         print("\nALL SMOKE TESTS PASSED SUCCESSFULLY!")
         return 0

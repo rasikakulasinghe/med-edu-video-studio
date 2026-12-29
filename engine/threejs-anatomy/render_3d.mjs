@@ -45,9 +45,24 @@ const meshUrl = scene.asset_path && /\.(glb|gltf)$/i.test(scene.asset_path)
   ? `file://${path.resolve(projectDir, scene.asset_path)}`
   : null;
 
+function inferAnatomyPreset(sc, proj) {
+  if (sc.anatomy_preset) return sc.anatomy_preset;
+  const haystack = `${sc.title || ""} ${sc.visual_directive || ""} ${proj.clinical?.specialty || ""}`.toLowerCase();
+  if (/(heart|cardiac|aortic|mitral|ventric|coronary|myocard)/.test(haystack)) return "heart";
+  if (/(artery|vein|vascular|lumen|plaque|athero|endothel|stenosis)/.test(haystack)) return "vessel";
+  if (/(biliary|calot|gallbladder|cystic|hepatic|liver|cholecyst)/.test(haystack)) return "biliary";
+  if (/(brain|cerebr|cortex|stroke|circle of willis|neuro|brainstem)/.test(haystack)) return "brain";
+  if (/(kidney|renal|nephron|glomerul|ureter)/.test(haystack)) return "kidney";
+  if (/(lung|pulmon|bronch|trachea|alveol|thorac)/.test(haystack)) return "lung";
+  if (/(synap|neuron|axon|receptor|neurotransmitt|action potential)/.test(haystack)) return "synapse";
+  return "cell";
+}
+
+const preset = inferAnatomyPreset(scene, project);
+
 await page.evaluate(
   (cfg) => window.loadAnatomyScene(cfg),
-  { title: scene.title, engine: scene.engine_override || "3D ANATOMY", meshUrl }
+  { title: scene.title, engine: scene.engine_override || "3D ANATOMY", meshUrl, preset }
 );
 
 if (stillOnly) {
