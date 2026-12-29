@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Deterministic frame-exact headless Chrome renderer for Three.js 3D anatomy scenes.
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -48,12 +49,51 @@ function inferAnatomyPreset(sc, proj) {
   return "cell";
 }
 
+const mimeTypes = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".glb": "model/gltf-binary",
+  ".gltf": "model/gltf+json",
+  ".bin": "application/octet-stream",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+};
+
+const server = http.createServer((req, res) => {
+  const urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
+  const isProj = urlPath.startsWith("/project/");
+  const resolvedBase = path.resolve(isProj ? projectDir : __dirname);
+  const rel = isProj ? urlPath.slice("/project/".length) : urlPath.replace(/^\/+/, "");
+  const filePath = path.resolve(resolvedBase, rel);
+  const insideBase = filePath === resolvedBase || filePath.startsWith(resolvedBase + path.sep);
+  if (!insideBase || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+    res.writeHead(404);
+    res.end("Not found");
+    return;
+  }
+  const ext = path.extname(filePath).toLowerCase();
+  res.writeHead(200, {
+    "Content-Type": mimeTypes[ext] || "application/octet-stream",
+    Connection: "close",
+  });
+  fs.createReadStream(filePath).pipe(res);
+});
+
+await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+const { port } = server.address();
+const baseUrl = `http://127.0.0.1:${port}`;
+
 let meshUrl = null;
 let meshBase64 = null;
 if (scene.asset_path && /\.(glb|gltf)$/i.test(scene.asset_path)) {
   const absMesh = path.resolve(projectDir, scene.asset_path);
   if (fs.existsSync(absMesh)) {
-    meshUrl = pathToFileURL(absMesh).href;
+    const relMesh = path.relative(projectDir, absMesh).replace(/\\/g, "/");
+    if (!relMesh.startsWith("..") && !path.isAbsolute(relMesh)) {
+      meshUrl = `${baseUrl}/project/${relMesh.split("/").map(encodeURIComponent).join("/")}`;
+    }
     if (/\.glb$/i.test(absMesh) && fs.statSync(absMesh).size <= 64 * 1024 * 1024) {
       meshBase64 = fs.readFileSync(absMesh).toString("base64");
     }
@@ -61,20 +101,27 @@ if (scene.asset_path && /\.(glb|gltf)$/i.test(scene.asset_path)) {
 }
 
 const preset = inferAnatomyPreset(scene, project);
-const browser = await chromium.launch({
-  headless: true,
-  args: [
-    "--use-gl=angle",
-    "--use-angle=swiftshader",
-    "--enable-webgl",
-    "--ignore-gpu-blocklist",
-    "--allow-file-access-from-files",
-  ],
-});
-
+const launchArgs = [
+  "--use-gl=angle",
+  "--use-angle=swiftshader",
+  "--enable-webgl",
+  "--ignore-gpu-blocklist",
+];
+let browser;
+let exitCode = 0;
 try {
+  try {
+    browser = await chromium.launch({ headless: true, args: launchArgs });
+  } catch {
+    try {
+      browser = await chromium.launch({ channel: "chrome", headless: true, args: launchArgs });
+    } catch {
+      browser = await chromium.launch({ channel: "msedge", headless: true, args: launchArgs });
+    }
+  }
+
   const page = await browser.newPage({ viewport: { width, height } });
-  await page.goto(pathToFileURL(path.join(__dirname, "anatomy_viewer.html")).href);
+  await page.goto(`${baseUrl}/anatomy_viewer.html`, { waitUntil: "networkidle" });
 
   await page.evaluate(
     (cfg) => window.loadAnatomyScene(cfg),
@@ -93,7 +140,7 @@ try {
   if (stillOnly) {
     await page.evaluate(() => window.seekFrame(1, 3));
     await page.screenshot({ path: outPath });
-    process.exitCode = 0;
+    exitCode = 0;
   } else {
     // Stream PNG frames directly into FFmpeg stdin (zero temp disk I/O + overlapped encoding)
     const ff = spawn(
@@ -120,9 +167,17 @@ try {
       }
     }
     ff.stdin.end();
-    const exitCode = await ffDone;
-    process.exitCode = exitCode;
+    exitCode = await ffDone;
   }
 } finally {
-  await browser.close();
+  if (browser) {
+    await Promise.race([
+      browser.close().catch(() => {}),
+      new Promise((resolve) => setTimeout(resolve, 5000)),
+    ]);
+  }
+  server.closeAllConnections?.();
+  server.close();
+  server.unref();
 }
+process.exit(exitCode);

@@ -296,11 +296,12 @@ def build_remotion_scene_props(
 
 def build_remotion_bundle(remotion_dir: Path, env: dict[str, str]) -> Path | None:
     """Bundle Remotion once per run to avoid re-bundling webpack/esbuild for every scene."""
-    if not which_any("npx") or not (remotion_dir / "node_modules" / "@remotion").exists():
+    npx = which_any("npx", "npx.cmd")
+    if not npx or not (remotion_dir / "node_modules" / "@remotion").exists():
         return None
     bundle_dir = Path(tempfile.mkdtemp(prefix="med_edu_remotion_bundle_"))
     res = subprocess.run(
-        ["npx", "remotion", "bundle", "src/index.ts", "--out-dir", str(bundle_dir), "--log", "error"],
+        [npx, "remotion", "bundle", "src/index.ts", "--out-dir", str(bundle_dir), "--log", "error"],
         cwd=str(remotion_dir),
         env=env,
     )
@@ -321,7 +322,8 @@ def try_remotion_scene(
     bundle_dir: Path | None = None,
 ) -> bool:
     remotion_dir = SKILL_ROOT / "engine" / "remotion-template"
-    if not which_any("npx") or not (remotion_dir / "node_modules" / "@remotion").exists():
+    npx = which_any("npx", "npx.cmd")
+    if not npx or not (remotion_dir / "node_modules" / "@remotion").exists():
         return False
     env = os.environ.copy()
     if not has_gpu:
@@ -339,12 +341,12 @@ def try_remotion_scene(
             fps = int(project["video"]["fps"])
             mid_frame = max(0, int(round(float(scene["duration_sec"]) * fps * 0.45)))
             cmd = [
-                "npx", "remotion", "still", entry, comp_id, str(out_path),
+                npx, "remotion", "still", entry, comp_id, str(out_path),
                 "--props", str(props_file), "--frame", str(mid_frame), "--log", "error",
             ]
         else:
             cmd = [
-                "npx", "remotion", "render", entry, comp_id, str(out_path),
+                npx, "remotion", "render", entry, comp_id, str(out_path),
                 "--props", str(props_file), "--log", "error",
             ]
         res = subprocess.run(cmd, cwd=str(remotion_dir), env=env)
@@ -361,11 +363,12 @@ def try_3d_scene(
     still_only: bool = False,
 ) -> bool:
     engines = [scene["engine_override"]] if scene.get("engine_override") else project["video"].get("engines_3d", [])
-    if "blender_bpy" in engines and which_any("blender"):
+    blender_bin = which_any("blender", "blender.exe")
+    if "blender_bpy" in engines and blender_bin:
         blender_script = SKILL_ROOT / "engine" / "blender-anatomy" / "render_anatomy.py"
         if blender_script.exists():
             cmd = [
-                "blender", "-b", "-P", str(blender_script), "--",
+                blender_bin, "-b", "-P", str(blender_script), "--",
                 "--project", str(project_dir), "--scene", scene["scene_id"], "--out", str(out_path),
             ]
             if still_only:
@@ -375,9 +378,10 @@ def try_3d_scene(
                 return True
     if any(e in engines for e in ("open_mesh_threejs", "procedural_threejs")):
         three_script = SKILL_ROOT / "engine" / "threejs-anatomy" / "render_3d.mjs"
-        if which_any("node") and three_script.exists() and (SKILL_ROOT / "engine" / "threejs-anatomy" / "node_modules").exists():
+        node_bin = which_any("node", "node.exe")
+        if node_bin and three_script.exists() and (SKILL_ROOT / "engine" / "threejs-anatomy" / "node_modules").exists():
             cmd = [
-                "node", str(three_script),
+                node_bin, str(three_script),
                 "--project", str(project_dir), "--scene", scene["scene_id"], "--out", str(out_path),
             ]
             if still_only:

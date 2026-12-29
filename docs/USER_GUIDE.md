@@ -60,7 +60,7 @@ Key clinical safeguards built into every project:
 | **Node.js 20+ & npm** *(optional)* | Live Remotion (`motion_graphic`) and Three.js (`3d_anatomy`) engines | `sudo apt install nodejs npm` | `brew install node` | `winget install OpenJS.NodeJS` |
 | **Chrome / Chromium** *(optional)* | Headless rendering for Remotion & Three.js | `google-chrome` or `chromium` | Chrome / Edge | Chrome / Edge |
 
-> **Windows Path-Length Tip:** Keep the skill folder on a short path (e.g., `C:\med-edu-video-studio`) if using headless Chromium/Remotion on Windows. Project folder names containing spaces, apostrophes (e.g., `Dr. O'Connor's Lecture`), or punctuation are handled safely across FFmpeg concat and subtitle burn-in.
+> **Windows Compatibility Notes:** Keep the skill folder on a short path (e.g., `C:\med-edu-video-studio` or `~/.gemini/config/skills/med-edu-video-studio`) if using headless Chromium/Remotion on Windows. `render_orchestrator.py` automatically resolves `npx.cmd`, `node.exe`, and `blender.exe`, and `engine/threejs-anatomy/render_3d.mjs` serves assets over localhost (`127.0.0.1`) with automatic fallback to system Chrome or Edge if Playwright's bundled Chromium is not installed. Project folder names containing spaces, apostrophes (e.g., `Dr. O'Connor's Lecture`), or punctuation are handled safely across FFmpeg concat and subtitle burn-in.
 
 ### 2.2 Installing the Skill into Antigravity
 
@@ -69,6 +69,7 @@ Clone or copy `med-edu-video-studio/` into one of Antigravity's discovered skill
 - **Global (available in every workspace):**
   ```bash
   git clone https://github.com/rasikakulasinghe/med-edu-video-studio.git ~/.gemini/skills/med-edu-video-studio
+  # Or in ~/.gemini/config/skills/med-edu-video-studio depending on your Antigravity setup
   ```
 - **Project / Workspace specific:**
   ```bash
@@ -336,5 +337,7 @@ python3 <skill>/scripts/deliver_qa.py <P>
   - Add missing terms to `<P>/glossary.json` via `clinical_glossary.py build <P> --add "YourTerm"` and re-run `subtitle_engine.py <P>` and `audio_master.py <P>`. Opposing prefixes (`hypo-`/`hyper-`, `afferent`/`efferent`, etc.) are automatically protected from fuzzy swaps.
 - **Brand kit prints `WARNING: Primary text contrast is below WCAG AA 4.5:1`**
   - Darken the background or brighten `text_primary` in your brand kit JSON until `deliver_qa.py` reports `>= 4.5:1` (and accent `>= 3.0:1`).
+- **`setup.ps1 -Check` shows `[MISSING] chrome/edge` on Windows even though Chrome or Edge is installed**
+  - Standard Windows Chrome/Edge installs are not added to `PATH`, so `Get-Command` does not list them. Both Remotion and the Three.js Playwright renderer (`channel: "chrome"` / `"msedge"` fallback) still locate system Chrome or Edge automatically without requiring `npx playwright install`.
 - **Where are my finished video files saved?**
   - Always inside your separate project folder `<P>/output/final.mp4` (plus `<P>/output/subtitles.srt`, `<P>/output/subtitles.vtt`, `<P>/clinical_facts.md`, `<P>/assets_license.md`, and `<P>/build/contact_sheet_final.jpg`), never inside the skill directory.

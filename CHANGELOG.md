@@ -3,6 +3,13 @@
 All notable changes to `med-edu-video-studio` are documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- **Windows Subprocess Resolution (`scripts/render_orchestrator.py`):** Resolved `npx`/`npx.cmd`, `node`/`node.exe`, and `blender`/`blender.exe` paths via `which_any()` before passing them to `subprocess.run()`, fixing `FileNotFoundError: [WinError 2]` during Remotion bundling/rendering and 3D dispatch on Windows.
+- **Three.js ES Module Import Map (`engine/threejs-anatomy/anatomy_viewer.html`):** Added an inline `<script type="importmap">` mapping `"three"` and `"three/addons/"` to local `node_modules/three/` paths so `GLTFLoader` resolves bare module specifiers cleanly without external CDN access.
+- **Three.js Local HTTP Server, Browser Fallback & Clean Exit (`engine/threejs-anatomy/render_3d.mjs`):** Served `anatomy_viewer.html`, `node_modules/`, and staged project meshes over an ephemeral `127.0.0.1` HTTP server (avoiding `file://` ES module/CORS restrictions), added automatic Playwright launch fallback to system `channel: "chrome"` and `channel: "msedge"` when Playwright's pinned `chromium_headless_shell` binary is absent, and bounded `browser.close()` with a 5 s timeout + `server.closeAllConnections()` so Node exits reliably on Windows after heavy WebGL renders.
+
 ## [v0.2.0] — 2026-12-29
 
 Major stability, clinical safety, rendering performance, engine parity, and LLM token-efficiency release.
