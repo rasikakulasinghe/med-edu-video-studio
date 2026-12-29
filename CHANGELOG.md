@@ -3,6 +3,44 @@
 All notable changes to `med-edu-video-studio` are documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## [v0.2.0] — 2026-12-29
+
+Major stability, clinical safety, rendering performance, engine parity, and LLM token-efficiency release.
+
+### Added
+- **Gate 2 Mode-Specific Preview Rendering (`--preview`):** `render_orchestrator.py <P> --preview` generates real per-scene preview stills (`build/previews/SXX.png`) prior to Gate 2 approval across all 4 modes (Remotion `--still`, Three.js / Blender `--still`, B-roll keyframes, and branded Pillow previews).
+- **8 Procedural 3D Anatomical Organ Presets (`engine/threejs-anatomy/`):** Built-in procedural WebGL models for `heart`, `vessel`, `biliary`, `brain`, `kidney`/`nephron`, `lung`, `synapse`/`neuron`, and `cell` (selectable via `scene.anatomy_preset` or inferred automatically from clinical metadata).
+- **Expanded Media Providers (`scripts/asset_fetch.py`):** Added live CLI integrations for **Pixabay** (stills & B-roll via `PIXABAY_API_KEY`), **Runway Gen-4 Turbo** (`RUNWAY_API_KEY`, text-to-video & image-to-video), and **Kling AI** (`KLING_API_KEY`) with automatic attribution logging in `assets_license.md`.
+- **Whisper Word-Aligned & Weighted Subtitles (`scripts/subtitle_engine.py`):** Consumes Whisper word timestamps from `build/words.json` when available, falls back to character-weighted cue pacing, and guarantees strictly monotonic, non-overlapping cue spans.
+- **Expanded Automated QA Gate (`scripts/deliver_qa.py`):** Added burned-in `.ass` verification, FPS drift checks, WCAG graphical accent contrast (`>= 3.0:1`), and unresolved `TODO`/`UNVERIFIED`/`TBD` marker audits on `clinical_facts.md` and `assets_license.md`.
+- **Expanded Regression & End-to-End Smoke Suite (`evals/workflow_smoke_test.py`):** Covers all 4 visual modes, `--preview`, clinical glossary polarity safety & acronym lock, edit-after-render cache invalidation, relative asset hash invalidation, subtitle non-overlap, apostrophe/special-character project paths, HTML/`</script>` escaping, provider wiring, and optional live Remotion/Three.js/Blender verification (`--require-live-engines`).
+
+### Changed & Optimized (Performance & Token Efficiency)
+- **Single-Pass Lossless Mastering (`scripts/audio_master.py`):** Eliminated double full-video H.264 re-encoding; streams directly from the concat demuxer with `-c:v copy` when subtitles are not burned in and single-pass `-preset fast` when burning ASS captions.
+- **Accurate 2-Pass `-14 LUFS` Audio Mastering (`scripts/audio_master.py`):** Upgraded `loudnorm` to two-pass linear normalization with `amix normalize=0` and `apad` silence padding so short and long videos hit `-14.0 ± 2.0 LUFS` without truncating video frames.
+- **Faster FFmpeg & Remotion Rendering (`scripts/render_orchestrator.py`):** Removed redundant `-loop 1` input looping into `zoompan` (switching to smooth progress-based zoom across any FPS/duration + `-preset fast` + `setsar=1`), and added bundle-once Remotion compilation (`npx remotion bundle`) across multi-scene renders.
+- **Zero-Disk-I/O Three.js Frame Piping (`engine/threejs-anatomy/render_3d.mjs`):** Streams PNG frames directly into FFmpeg `stdin` (`image2pipe`) instead of writing/reading hundreds of temp PNGs per scene.
+- **Long-Lecture TTS Chunking (`scripts/audio_pipeline.py`):** Automatically splits long medical scripts (>3,500 chars) on sentence boundaries for Gemini & ElevenLabs TTS, normalizes Kokoro 24 kHz output to 48 kHz mono, and sends Gemini keys via the `x-goog-api-key` header instead of URL query parameters.
+- **Streaming Atomic Asset Downloads (`scripts/asset_fetch.py`):** Streams remote files via `shutil.copyfileobj` to a PID-scoped `.tmp` file before atomic rename to prevent OOM on large B-roll videos.
+- **O(1) Amortized Glossary Matching (`scripts/clinical_glossary.py`):** Added length-bucket pre-filtering, first-character gating, and per-word memoization.
+- **>40% LLM Token-Burn Reduction (`SKILL.md`, `references/`, `scripts/storyboard_build.py`, `scripts/setup.sh`):**
+  - Compressed `SKILL.md` from 203 lines (~13.7 KB) to 107 lines (~8.0 KB) and shortened the always-loaded frontmatter `description` by ~40% without dropping rules or CLI commands.
+  - Added explicit **Token Hygiene** guardrails instructing agents never to read base64-heavy `storyboard_viewer.html`, `build/words.json`, or `glossary.json` into LLM context.
+  - Compressed embedded previews in `storyboard_viewer.html` to `768px` JPEGs (`q=82`, reducing viewer size by 20–50×) and compacted `setup.sh` & `[SKIP]` orchestrator stdout logs.
+
+### Fixed
+- **Clinical Polarity Flip Safety Bug (`scripts/clinical_glossary.py`, `templates/glossaries/core_clinical.json`):** Prevented fuzzy matching from flipping clinically opposite prefixes (e.g., `hypokalemia` → `hyperkalemia`, `hypernatremia` → `hyponatremia`, `afferent` → `efferent`, `abduction` → `adduction`) or valid grammatical inflections (`ischemic` → `ischemia`), and enabled exact case-locking for 3–6 char clinical acronyms (`HFrEF`, `STEMI`, `CYP3A4`).
+- **Scene-Edit Cache Poisoning (`scripts/storyboard_build.py`, `scripts/render_orchestrator.py`, `scripts/common.py`):** Separated `rendered_hash` from `content_hash` and resolved relative `asset_path` + `brand.json` against `project_dir` so editing a scene or replacing an asset in-place reliably invalidates cached chunks.
+- **Three.js Local `.glb` CORS & Path Bugs (`engine/threejs-anatomy/`):** Fixed `file://` URL encoding via `pathToFileURL()`, added `--allow-file-access-from-files` + `ArrayBuffer` `.glb` loading, applied brand palette colors, and guaranteed Chromium shutdown in `try/finally`.
+- **Blender Headless & Multi-Version Compatibility (`engine/blender-anatomy/render_anatomy.py`):** Fixed `BLENDER_EEVEE_NEXT` crashes on Blender 3.x–4.1/5.x and headless Linux by dynamically selecting valid render engines (defaulting to headless Cycles-CPU) and normalizing/centering imported millimeter-scale anatomical meshes.
+- **Remotion Props, Vertical Aspect & Light Theme (`engine/remotion-template/`):** Aligned `MedicalSceneProps` with `render_orchestrator.py`, added `calculateMetadata` dynamic duration/aspect sizing, made callout reveal timing FPS-independent, and passed `surfaceAltColor`/`gridColor` for light brand kits (`academic-journal-light`).
+- **HTML / Clinical Inequality Escaping (`templates/storyboard_viewer.html`, `scripts/storyboard_build.py`):** HTML-escaped all rendered scene text (so clinical comparisons like `AVA < 1.0 cm²` or `LVP > 180 mmHg` never break markup), escaped `</` in JSON payloads, escaped `|` in Markdown tables, and added a clipboard fallback.
+- **Special Characters in Project Paths (`scripts/audio_master.py`, `scripts/common.py`):** Escaped apostrophes in FFmpeg concat lists and executed `ass=captions_burned.ass` with `cwd=build/` so project folders containing quotes, colons, brackets, or spaces master reliably.
+- **HD Fallback Typography (`scripts/common.py`, `scripts/brand_kit.py`, `scripts/storyboard_build.py`, `scripts/render_orchestrator.py`, `scripts/deliver_qa.py`):** Replaced Pillow's tiny 10px default bitmap font with cached cross-platform TrueType sans-serif rendering.
+- **CLI Validation & Error Handling:** Validated hex colors, `--duration` bounds, `--scenes` IDs, `--file`/`--download-index`, `SameFileError`, Pexels `width: null`, Runway empty outputs, Wikimedia HTML/non-raster filtering, Whisper empty-word outputs, short-clip contact-sheet seeks, and aligned `setup.sh`/`setup.ps1` so `node`/`npm` are optional for core local modes.
+
+---
+
 ## [v0.1.0] — 2026-12-28
 
 Initial release of **Medical Education Video Studio (`med-edu-video-studio`)**, a standalone Antigravity / Open Agent Skill for producing postgraduate-level medical educational videos.

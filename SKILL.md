@@ -7,10 +7,10 @@ description: >-
   glossary-locked subtitles; enforces idea and storyboard approval gates before rendering MP4.
   Use for clinical, anatomical, pharmacological, surgical, or health-science teaching videos.
 metadata:
-  version: "0.1.0"
+  version: "0.2.0"
 ---
 
-# Medical Education Video Studio (`med-edu-video-studio` v0.1.0)
+# Medical Education Video Studio (`med-edu-video-studio` v0.2.0)
 
 Pipeline: **Preflight → Intake → Ideas *(Gate 1)* → Text + Image Storyboard *(Gate 2)* → Resumable Render → Audio/Subtitles & QA → Final MP4.**
 
