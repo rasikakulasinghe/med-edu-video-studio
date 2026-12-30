@@ -306,7 +306,7 @@ function buildVessel() {
       g.scale.set(1, 1 + 0.035 * wave, 1 + 0.035 * wave);
       flow(seconds);
     },
-    landmarks: { lumen: [0.6, 0.08, 0], endothelium: [0.75, 0.44, 0], "fibrous cap": [0, -0.11, 0.05] },
+    landmarks: { lumen: [0.75, -0.15, 0], endothelium: [0.75, 0.44, 0], "fibrous cap": [0, -0.11, 0.05] },
     alias: { plaque: "atherosclerotic_plaque", atheroma: "atherosclerotic_plaque", "tunica media": "media", "tunica intima": "intima", "tunica adventitia": "adventitia", "red blood cells": "red_blood_cell", erythrocyte: "red_blood_cell" },
     cutAxis: "z",
   };
