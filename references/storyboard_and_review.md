@@ -50,15 +50,32 @@ Run `python3 <skill>/scripts/render_orchestrator.py <P> --preview` before `story
 - **`broll_clip`:** Extracts a normalized keyframe PNG from `scene.asset_path`.
 - **`3d_anatomy`:** Renders a fast Three.js or Blender `--still` viewport frame showing framing & cutaway.
 
-## 5. Standardized Gate 2 Review Card & Shorthand Revision Loop
+## 5. Standardized Gate 2 Review Card & Clickable Approval Picker
 
 1. Run `python3 <skill>/scripts/storyboard_build.py <P>` to generate `storyboard.md` (with pacing/density checks) and `storyboard_viewer.html` (**never** read `storyboard_viewer.html` into LLM context — copy it directly to the conversation artifact directory in Antigravity).
-2. Present a **compact Gate 2 Review Card**:
+2. Present a **compact Gate 2 Review Card** in chat:
    - **Summary Strip:** Scene count, total duration, pacing/density status (`OK` / warnings), TTS status (`deferred until approval` or `locked to uploaded audio`), and any CPU fallback disclosure.
    - **Compact Scene Table:** `ID | Time | Title | Visual / Asset / Preset | Callouts | Citation`
    - **Clinical Fact Diff:** Separate `User-Supplied Ground Truth` vs `Supplemental Verified Claims (PMID / Guideline)` and highlight any `UNVERIFIED` items at the top.
    - **Interactive Viewer Link:** `storyboard_viewer.html` + `storyboard.md`.
-   - **Standardized Action Footer:**
-     > Reply `APPROVE` (or `OK` / `LGTM`) to lock Gate 2 and render, or send quick edits: `S02: 6s`, `S03: callout -> AVA < 1.0 cm²`, `S04: preset heart`, `swap S02 S03`, `drop S05`, `brand: academic-journal-light`, or `silent`. **Stopping here until approved.**
-3. On edits: update only affected scenes in `storyboard.json`, re-run `render_orchestrator.py <P> --preview --scenes S0X` and `storyboard_build.py <P>`.
-4. On explicit approval: run `python3 <skill>/scripts/storyboard_build.py <P> --approve` to unlock Stage 4.
+3. **Immediately open a 1-tab clickable card (`ask_question`):**
+   - Question: `Approve this storyboard to unlock rendering, or request edits?`
+   - Options (`(Recommended)` first, built-in write-in last for exact edits like `S02: 6s; S03: AVA < 1.0 cm²`):
+     - `(Recommended) Approve storyboard & start rendering`
+     - `Edit specific scene(s) (specify scene IDs & changes)`
+     - `Adjust global settings (brand kit, sound, subtitles, pacing)`
+     - `Regenerate preview stills`
+   - *(In plain-text fallback hosts without a card UI, include a final custom write-in line supporting `APPROVE`, `S02: 6s`, `swap S02 S03`, `drop S05`, `brand: ...`.)*
+4. On edits: if the user selected an edit choice without details, ask 1 focused follow-up tab (e.g., which global setting to change, or scene edits via write-in). Update only affected scenes in `storyboard.json`, re-run `render_orchestrator.py <P> --preview --scenes S0X` and `storyboard_build.py <P>`, and present the updated Gate 2 card + picker.
+5. On explicit approval: run `python3 <skill>/scripts/storyboard_build.py <P> --approve` to unlock Stage 4. **STOP until approved.**
+
+## 6. Stage 6 Handover Clickable Next-Action Card
+
+After presenting the Deliverables Table and Honest Disclosures, offer a **1-tab clickable card (`ask_question`)**:
+- Question: `How would you like to proceed with this finished video?`
+- Options:
+  - `(Recommended) Done — deliverables look good`
+  - `Revise specific scene(s) & re-render incrementally`
+  - `Export alternate aspect ratio (9:16 / 16:9)`
+  - `Clean intermediate build files (keep final MP4 & assets)`
+  - *(built-in custom write-in last)*

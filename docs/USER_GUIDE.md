@@ -185,11 +185,16 @@ When prompting Antigravity to make a video, you can provide **any subset** of th
 
 ## 5. Understanding the Two Approval Gates
 
+### Clickable Multiple-Choice Cards (All Interactive Steps)
+Every user input prompt across Stages 1, 2, 3, and 6 uses **clickable multiple-choice cards** (`ask_question`) with:
+- **One requirement per tab** (for example, Tab 1: Video Aspect Ratio `16:9` vs `9:16`; Tab 2: Target Duration; Tab 3: Visual Mode — skipping any requirement you already provided).
+- **`(Recommended)` always listed first** on every tab.
+- **Custom write-in input always available last** so you can override any setting or enter custom scene edits directly.
+
 ### Gate 1 — Adaptive Idea Suggestions (Stage 2)
-- **Two-Tier Intake & Turn-1 Fast-Track:** You only need to supply missing essentials (source content, format/duration preset, visual mode). Specialty, brand kit, `30 fps`, sound/subtitles, and `postgraduate` level are auto-inferred as smart defaults (and editable anytime). If your opening prompt already has those essentials, the skill jumps straight to Gate 1 in Turn 1.
-- **If you did NOT provide a script:** The skill proposes **5 compact postgraduate clinical concepts** by default (marking `⭐ Recommended`, with `10` available on demand) with a 1-line Spec Banner, clinical hook, visual execution plan, and takeaway.
-- **If you ALREADY provided a script or audio:** The skill keeps your medical text intact and proposes **3–4 distinct visual & pedagogical treatments** (*Mechanism-First Visual Lecture*, *Clinical Case Correlation*, *High-Yield Board Review*, *Anatomical Deep Dive*).
-- **Quick Reply Shorthand:** Reply with a number (`2`), blend (`2 + 4`), override specs in one line (`2, 9:16, silent, academic-journal-light`), `MORE` for 5 fresh ideas, or `10` to expand. Workspace initialization (`project_init.py`) happens *after* you pick.
+- **Two-Tier Intake & Turn-1 Fast-Track:** Missing Tier-1 essentials (aspect ratio, duration unless audio uploaded, visual mode) are asked via one-requirement-per-tab clickable cards; Tier-2 settings (specialty, brand kit, `30 fps`, sound/subtitles, `postgraduate` level) are auto-inferred. If your opening prompt already specifies the essentials, the skill jumps straight to Gate 1 in Turn 1.
+- **If you did NOT provide a script:** The skill presents **5 compact postgraduate clinical concepts** (with a 1-line Spec Banner, hook, visual plan, and takeaway) and immediately opens a **1-tab clickable card** listing the options with `(Recommended)` first, plus `MORE` / `10` choices and custom write-in last (for blends like `2 + 4` or spec overrides like `2, 9:16, silent`).
+- **If you ALREADY provided a script or audio:** The skill keeps your medical text intact and presents **3–4 distinct visual & pedagogical treatments** (*Mechanism-First Visual Lecture*, *Clinical Case Correlation*, *High-Yield Board Review*, *Anatomical Deep Dive*) with the same 1-tab clickable card. Workspace initialization (`project_init.py`) happens *after* you pick.
 
 ### Gate 2 — Interactive Text + Image Storyboard Preview (Stage 3)
 Before rendering any final MP4 (and **before** synthesizing AI TTS so clinical wording edits never waste TTS credits), the skill runs `render_orchestrator.py <P> --preview` followed by `storyboard_build.py <P>` to present a **Gate 2 Review Card** containing:
@@ -203,7 +208,7 @@ Inside `storyboard_viewer.html`, you can:
 - Click **Approve Scene** or **Flag Edit** and type scene-specific notes (updates scene status live as you type).
 - Click **Copy Approval / Edit Summary** (with automatic fallback if browser clipboard access is restricted) and paste it back into chat.
 
-**Quick Gate 2 Shorthand:** Reply `APPROVE` (or `OK` / `LGTM`) to unlock Stage 4, or send concise edits such as `S02: 6s`, `S03: callout -> AVA < 1.0 cm²`, `S04: preset heart`, `swap S02 S03`, `drop S05`, `brand: academic-journal-light`, or `silent`. Only after you explicitly approve (`storyboard_build.py <P> --approve`) does Stage 4 synthesize deferred TTS (if used) and render `output/final.mp4`.
+**Clickable Gate 2 Picker:** Immediately below the review card, a 1-tab clickable card offers `(Recommended) Approve storyboard & start rendering` first, edit/regenerate choices, and custom write-in last (e.g. `S02: 6s; S03: AVA < 1.0 cm²`). Only after you explicitly approve (`storyboard_build.py <P> --approve`) does Stage 4 synthesize deferred TTS (if used) and render `output/final.mp4`.
 
 ---
 

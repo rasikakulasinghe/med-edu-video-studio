@@ -41,15 +41,19 @@ Composable modifiers: `--json` (machine-readable output), `--dry-run` (preview w
 4. **Honest Reporting:** Report only executed tool results. Disclose CPU fallbacks or simplified visuals transparently.
 5. **Secrets in Env Only:** `GEMINI_API_KEY`, `ELEVENLABS_API_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY`, `RUNWAY_API_KEY`, `KLING_API_KEY` live only in env vars, never in project files or chat.
 6. **Token Hygiene:** Load each reference file at most once per run, only when entering its stage/mode. **Never** read `<P>/storyboard_viewer.html` (contains base64 images), `<P>/build/words.json`, or `<P>/glossary.json` into context — inspect `<P>/storyboard.md`, `skill_ops.py --status <P>`, and `<P>/build/contact_sheet_final.jpg` instead.
+7. **Clickable Multiple-Choice Cards for All User Input:** For **every** user input step (Stage 1 intake, Gate 1 pick, Gate 2 approval/edits, Stage 6 next action, or any choice), use the host's interactive multiple-choice card UI (e.g., `ask_question`):
+   - **One requirement per tab** (e.g., Tab 1: Visual Mode; Tab 2: Video Aspect Ratio `16:9` vs `9:16`; Tab 3: Target Duration — never bundle unrelated parameters into one tab; skip tabs already specified).
+   - **Always list `(Recommended)` first** on every tab.
+   - **Always allow custom write-in input as the last option** (use the UI's built-in write-in field in `ask_question` without adding a duplicate `"Other"` option; in plain-text fallback hosts without cards, append a final custom write-in option).
 
 ## On-Demand References (Read Once When Needed)
 
 | Reference | Load When |
 | :--- | :--- |
-| [references/intake_and_ideas.md](./references/intake_and_ideas.md) | Entering Stage 1–2 (two-tier intake, smart defaults, Gate 1 cards & reply shorthand) |
+| [references/intake_and_ideas.md](./references/intake_and_ideas.md) | Entering Stage 1–2 (two-tier intake, one-requirement-per-tab cards, Gate 1 picker) |
 | [references/clinical_accuracy_protocol.md](./references/clinical_accuracy_protocol.md) | Drafting/verifying clinical claims or terminology |
 | [references/branding_and_themes.md](./references/branding_and_themes.md) | Creating/customizing a Brand Kit or checking WCAG/safe zones |
-| [references/storyboard_and_review.md](./references/storyboard_and_review.md) | Entering Stage 3 (4-beat arc, density/WPM guardrails, Gate 2 layout & edit shorthand) |
+| [references/storyboard_and_review.md](./references/storyboard_and_review.md) | Entering Stage 3 (4-beat arc, density/WPM guardrails, Gate 2 card & picker) |
 | [references/audio_and_subtitles.md](./references/audio_and_subtitles.md) | Configuring audio intake, post-Gate-2 TTS, silent pacing, or subtitles |
 | [references/mode_motion_graphic.md](./references/mode_motion_graphic.md) | Mode is `motion_graphic` |
 | [references/mode_still_image.md](./references/mode_still_image.md) | Mode is `still_image` |
@@ -64,12 +68,12 @@ Run `python3 <skill>/scripts/skill_ops.py --doctor --json` silently once per mac
 ## Stage 1 · Two-Tier Smart Intake *(Skip to Stage 2 if Complete)*
 
 Read `references/intake_and_ideas.md`. Auto-infer Tier-2 defaults (specialty, mode-matched brand kit, `30 fps`, sound/subtitle pairing, 3D engines, `postgraduate` level) and **do not quiz the user on them**.
-- Ask **only missing Tier-1 items** (content source, format/duration preset unless audio uploaded, visual mode) in **one compact message** (prefer structured multiple-choice picker UI if available; always support `GO` or inline overrides).
-- **Turn-1 Fast-Track:** If the user's opening prompt already provides topic/script/audio + format/duration + visual mode, skip Stage 1 questions and go **directly to Stage 2**.
+- Ask **only missing Tier-1 items** using clickable multiple-choice cards (**one requirement per tab**: e.g., Visual Mode tab, Aspect Ratio `16:9`/`9:16` tab, Duration tab unless audio uploaded), putting `(Recommended)` first and allowing custom write-in overrides last.
+- **Turn-1 Fast-Track:** If the user's opening prompt already provides topic/script/audio + aspect/duration + visual mode, skip Stage 1 tabs and go **directly to Stage 2**.
 
 ## Stage 2 · Adaptive Ideas *(HARD STOP GATE 1)*
 
-Lead with a 1-line Spec Banner (`Mode · Format · Duration · Sound · Subtitles · Brand · Level`). Pitch **5 compact numbered concepts** by default (mark `⭐ Recommended`; expand to 10 on `10`) when no script is supplied, or **3–4 treatments** when script/audio is provided. Support concise replies (`2`, `2 + 4`, `2, 9:16 silent`, `MORE`, `10`). **STOP and wait.**
+Lead with a 1-line Spec Banner (`Mode · Format · Duration · Sound · Subtitles · Brand · Level`). Present **5 compact numbered concepts** by default (or **3–4 treatments** if script/audio supplied) in chat, then immediately open a **1-tab clickable card** listing the options with `(Recommended)` first, plus `MORE` / `10` choices and custom write-in last (for blends like `2 + 4` or spec overrides). **STOP and wait.**
 
 ## Stage 3 · Init, Script/Facts & Storyboard Preview *(HARD STOP GATE 2)*
 
@@ -91,7 +95,7 @@ Read `references/storyboard_and_review.md`, `references/audio_and_subtitles.md`,
    python3 <skill>/scripts/render_orchestrator.py <P> --preview
    python3 <skill>/scripts/storyboard_build.py <P>
    ```
-   Present the **Gate 2 Review Card** (summary strip with pacing/density check, compact scene table, Clinical Fact Diff separating user vs supplemental claims, `storyboard_viewer.html` copied to artifacts, and shorthand edit footer: `APPROVE`, `S02: 6s`, `swap S02 S03`, `brand: ...`).
+   Present the **Gate 2 Review Card** (summary strip with pacing/density check, compact scene table, Clinical Fact Diff separating user vs supplemental claims, `storyboard_viewer.html` copied to artifacts), then immediately open a **1-tab clickable card** with `(Recommended) Approve storyboard & start rendering` first, edit/regenerate choices, and custom write-in last for scene edits (`S02: 6s`, `swap S02 S03`, `brand: ...`).
 5. **Iterate Until Approved:** Apply scene/global edits, regenerate edited previews (`--preview --scenes S0X`), re-run `storyboard_build.py <P>`. On explicit approval, unlock Gate 2 via `storyboard_build.py <P> --approve`. **STOP until approved.**
 
 ## Stage 4 · Post-Gate-2 Audio Lock (if TTS) & Resumable Render
@@ -112,4 +116,4 @@ Visually inspect `<P>/build/contact_sheet_final.jpg` and fix any `FAIL` before d
 
 ## Stage 6 · Handover & Rapid Iteration
 
-Present a compact **Deliverables Table** (`final.mp4`, `subtitles.{srt,vtt}`, `clinical_facts.md`, `assets_license.md`, `contact_sheet_final.jpg`, `storyboard_viewer.html`, plus specs/LUFS/WCAG status), **Honest Disclosures**, and 1-line revision shortcuts (`revise S03: ...` → `skill_ops.py --resume <P>`, `clean` → `skill_ops.py --clean <P>`).
+Present a compact **Deliverables Table** (`final.mp4`, `subtitles.{srt,vtt}`, `clinical_facts.md`, `assets_license.md`, `contact_sheet_final.jpg`, `storyboard_viewer.html`, plus specs/LUFS/WCAG status) and **Honest Disclosures**, then offer a **1-tab clickable next-action card** (`(Recommended) Done`, `Revise scene(s)`, `Export alternate aspect`, `Clean build intermediates`, plus custom write-in last).
