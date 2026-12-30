@@ -401,7 +401,8 @@ def build_remotion_bundle(remotion_dir: Path, env: dict[str, str]) -> Path | Non
 
 
 def _tail(text: str, lines: int = 6) -> str:
-    return " | ".join([ln.strip() for ln in (text or "").strip().splitlines() if ln.strip()][-lines:])[-700:]
+    out = " | ".join([ln.strip()[:900] for ln in (text or "").strip().splitlines() if ln.strip()][-lines:])
+    return out if len(out) <= 1000 else "..." + out[-1000:]
 
 
 def render_remotion_scene(

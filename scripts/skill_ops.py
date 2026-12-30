@@ -1248,8 +1248,15 @@ def cmd_test(args: argparse.Namespace) -> int:
     env = dict(os.environ)
     if args.offline:
         env["MED_EDU_OFFLINE"] = "1"
+    # The regression checks run beside the workflow suite; their report is printed after it.
+    audit = [sys.executable, str(SKILL_ROOT / "evals" / "audit_regression_test.py")]
+    if (SKILL_ROOT / "engine" / "threejs-anatomy" / "node_modules").exists() and (SKILL_ROOT / "engine" / "remotion-template" / "node_modules").exists():
+        audit.append("--live")
+    beside = subprocess.Popen(audit, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
     res = subprocess.run(cmd, env=env)
-    return res.returncode
+    report = beside.communicate()[0]
+    print(report)
+    return res.returncode or beside.returncode
 
 
 # ---------------------------------------------------------------------------

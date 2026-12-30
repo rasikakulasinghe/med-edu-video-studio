@@ -1,20 +1,39 @@
-# Mode 4 — 3D Anatomy & Specialized Body Part Playbook
+# 3D anatomy
 
-This mode supports a **user-selectable combination** of three 3D visualization engines (selected globally in `project.json -> video.engines_3d` or overridden per scene via `scene.engine_override`):
+| Engine (`video.engines_3d`, or `engine_override` per scene) | Use for |
+| :--- | :--- |
+| `open_mesh_threejs` | a real model: GLB, glTF or OBJ (STL is converted when registered) |
+| `procedural_threejs` | the built-in organs, or your own `<P>/scenes/S01.mjs` |
+| `blender_bpy` | realistic light on a real model, or your own `<P>/scenes/S01.py`; slow without a graphics card, no pointer lines |
 
-| Engine ID | Best For | Speed & Requirements |
-| :--- | :--- | :--- |
-| `open_mesh_threejs` | Postgraduate gross, surgical, neuro, vascular & musculoskeletal anatomy using real `.glb`/`.gltf`/`.obj`+`.mtl` meshes (**BodyParts3D**, **Z-Anatomy**, **NIH 3D**, or user scans) | Fast headless Chrome/WebGL (`engine/threejs-anatomy`); auto-batches multi-scene renders in one browser session; opt-in selective cutaway planes & callout HUD |
-| `procedural_threejs` | Schematic teaching models (`heart`, `vessel`, `biliary`, `brain`, `kidney`/`nephron`, `lung`, `synapse`/`neuron`, `cell`) or custom `<P>/scenes/<SXX>.mjs` physiological simulations | Zero external model downloads; automatically displays `SCHEMATIC 3D MODEL (NOT DIAGNOSTIC MESH)` disclosure badge |
-| `blender_bpy` | Photorealistic CGI anatomy, surgical lighting rigs, imported `.glb`/`.gltf`/`.obj` meshes, or custom `<P>/scenes/<SXX>.py` scripts | Highest realism (`engine/blender-anatomy/render_anatomy.py`); requires Blender CLI (`blender -b`); warn user about CPU Cycles render times |
+**Name the model.** A scene needs `asset_path` or `anatomy_preset`; nothing is guessed from the title.
 
-## Anatomical Accuracy & Scene Controls (`storyboard.json`)
+## Built-in organs
 
-Every 3D scene supports explicit structural accuracy fields so real meshes are **never** blindly sliced, squashed, or deformed:
-- **`camera`:** `{ "view": "anterior" | "posterior" | "left_lateral" | "right_lateral" | "superior" | "inferior" | "oblique", "distance": 3.4, "elevation": 0.45, "orbit_deg": 40, "target": [0, 0, 0] }` — lock exact anatomical viewpoints and preserve anterior/posterior, medial/lateral, superior/inferior orientation across adjacent cuts.
-- **`model_rotation`:** `[rx_deg, ry_deg, rz_deg]` — correct Z-up vs Y-up or posterior-facing exports (common in BodyParts3D / DICOM / OBJ meshes).
-- **`cutaway` (opt-in, default disabled):** `{ "enabled": true, "axis": "x" | "y" | "z", "start": 1.6, "end": 0.0, "target_meshes": ["outer_wall"] }` — apply selective clipping only to named outer sub-meshes rather than blindly slicing internal vessels/structures.
-- **`motion`:** `"orbit"` (default intact orbital view), `"static"` (fixed diagnostic framing), `"turntable"`, or `"pulse"` (explicit opt-in for cardiac/vascular pulsation — never applied to rigid bones/brain/biliary meshes).
-- **`preserve_scale` / `scale_factor` / `scale_bar`:** Maintain consistent physical scale across multi-scene sequences and display an on-screen scale bar (e.g. `"10 mm"` or `"Enlarged for clarity"`).
-- **Custom per-scene code hooks:** Place `<P>/scenes/<SXX>.mjs` (exporting `buildCustomScene({ THREE, scene, rootGroup, config, clipPlane })`) or `<P>/scenes/<SXX>.py` (defining `build_scene(bpy, bscene, project, scene)`) for exact custom pathology or physiological animation.
-- **Multi-file mesh staging:** Always register `.gltf` or `.obj` meshes via `asset_fetch.py <P> --source register --kind meshes --file <model.gltf|obj>` so companion `.bin`, `.mtl`, and texture files are staged alongside the model.
+Schematic, marked "not to scale" on screen, no measured scale bar. Names that labels can point to:
+
+- `heart`: left ventricle, right ventricle, left atrium, right atrium, interventricular septum, mitral / tricuspid / aortic / pulmonary valve, papillary muscles, chordae tendineae, apex, aortic arch, ascending aorta, pulmonary trunk, superior vena cava, inferior vena cava, LAD, circumflex artery, RCA, posterior interventricular artery
+- `vessel`: intima, media, adventitia, lumen, plaque, lipid core, fibrous cap, red blood cell
+- `biliary`: liver, gallbladder, cystic duct, common hepatic duct, common bile duct, right hepatic artery, cystic artery, portal vein, hepatocystic triangle
+- `brain`: frontal / parietal / temporal / occipital lobe, cerebellum, midbrain, pons, medulla, corpus callosum, thalamus, circle of Willis, basilar / vertebral artery, middle / anterior / posterior cerebral artery
+- `kidney` (right): renal cortex, renal pyramid, calyx, renal pelvis, ureter, renal artery, renal vein, hilum
+- `lung`: trachea, carina, right / left main bronchus, the five lobes, oblique fissure, horizontal fissure, cardiac notch
+- `synapse`: presynaptic membrane, synaptic vesicle, neurotransmitter, synaptic cleft, receptor, postsynaptic membrane, mitochondrion
+- `cell`: cell membrane, nucleus, nucleolus, mitochondrion, endoplasmic reticulum, Golgi apparatus
+
+A callout whose text is one of these names points by itself. Otherwise give an `anchor`. A solid line means visible, a dashed line means behind something. There is no nephron or neuron model: use a real mesh or a motion graphic.
+
+## Scene fields
+
+- `camera`: `view` (`anterior`, `posterior`, `left_lateral`, `right_lateral`, `superior`, `inferior`, `oblique`), `elevation_deg`, `orbit_deg` (total swing around the view, default 40), `distance` (3.4 is fitted to the frame; smaller is closer), `target` `[x, y, z]`.
+- `cutaway`: `{ "enabled": true, "axis": "z", "end": 0 }`. `x` left-right, `y` up-down, `z` front-back. The part nearer the camera is removed, complete at 60% of the scene, then held. `target_meshes` cuts only the named parts. Good sections: heart, kidney, vessel, cell, synapse `z`; brain `x` with `left_lateral`.
+- `motion`: `orbit`, `static`, `turntable`, `gentle_zoom`, or `pulse` for the heart (atria, then ventricles; valves open in phase) and vessel, with `heart_rate_bpm` (default 72).
+- `model_rotation` `[x, y, z]` in degrees turns a model that is stored lying down. Check the preview: the head end is up and the front faces you.
+- `model_units` (`mm`, `cm`, `m`, `um`, `nm`) with `scale_bar: "10 mm"` draws a bar measured on the model.
+- `preserve_scale` or `scale_factor` with the same `camera.distance` keeps several models at one scale.
+
+Axes for anchors, targets and cuts: +x patient's left, +y up, +z front; a model is fitted to a diagonal of 2 around 0.
+
+Real models: BodyParts3D, Z-Anatomy, NIH 3D, or the user's own segmentation. Check the licence, and register with `asset_fetch.py <P> --source register --kind meshes --file <file>` so that textures come along.
+
+Own script: export `buildCustomScene({ THREE, scene, rootGroup, config, clipPlane })` and return `{ model, landmarks, updateFrame(t, frame, total) }`; the camera fits itself. In Blender define `build_scene(bpy, bscene, project, scene)`; a camera or lights that you add are kept.

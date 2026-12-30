@@ -1,14 +1,24 @@
-# Mode 1 — Motion Graphic Playbook (Remotion + Clinical Data Visualization)
+# Motion graphic
 
-Use this mode when the video teaches pathophysiology pathways, pharmacology PK/PD curves, diagnostic algorithms, differential diagnosis tables, or clinical trial evidence.
+Each scene draws its data from `graphic`. Without it, the scene shows title, text and callouts only. Parts appear one after another and are complete at about 60% of the scene.
 
-## Design Grammar
-- **Progressive disclosure on screen:** Reveal one causal step, pathway arrow, table row, or curve segment at a time synchronized to `words.json` or silent reading beats. Never drop a wall of static bullet points.
-- **High-yield medical layouts:**
-  1. *Pathway Flow* (ligand → receptor → intracellular cascade → physiological effect)
-  2. *PK/PD & Hemodynamic Plots* (labeled SI axes, normal reference dashed line vs pathological solid line)
-  3. *Differential Comparison Matrix* (highlight active cell row-by-row)
-  4. *Diagnostic / Management Algorithm* (decision diamonds with explicit thresholds & guideline tags)
-- **Color & contrast:** Use `brand.json -> palette.data_series` (Okabe-Ito colorblind-safe). Never encode clinical meaning by red/green hue alone.
-- **Aspect & resolution scaling:** `engine/remotion-template` provides `MedicalScene` (`16:9`), `MedicalSceneVertical` (`9:16`), and `MedicalSceneSquare` (`1:1`) with proportional scaling across `720p`, `1080p`, and `4K`.
-- **CPU fallback & deferred bundling:** On headless Linux without GPU, Remotion runs with `REMOTION_GL=swangle` and defers bundle-once compilation until after Gate 2 approval and cache checks. If `engine/remotion-template/node_modules` is not yet installed, `render_orchestrator.py` automatically falls back to proportionally scaled TrueType Pillow + FFmpeg animated clinical motion cards.
+```json
+{ "type": "line_chart",
+  "x": { "label": "Time", "unit": "h" }, "y": { "label": "Plasma concentration", "unit": "mg/L" },
+  "series": [ { "name": "Oral", "points": [[0, 0], [1, 6], [2, 8.2], [4, 5.6]] } ],
+  "markers": [ { "x": 2, "y": 8.2, "label": "Peak" } ] }
+```
+
+| `type` | Fields |
+| :--- | :--- |
+| `line_chart` | `x`, `y` (`label`, `unit`, optional `min`, `max`), `series`, optional `markers` |
+| `loop_chart` | the same; points in order of time, closed for you, arrows show direction (pressure-volume, flow-volume) |
+| `bar_chart` | `y`, `bars` (`label`, `value`, optional `error`), `error_label` (`SD`, `SE`, `95% CI`) |
+| `pathway` | `steps` 2 to 8: `text`, optional `detail`, `effect` (`increase`, `decrease`), `link` (word on the arrow) |
+| `algorithm` | `nodes` 2 to 12: `id`, `text`, `kind` (`start`, `decision`, `action`, `alert`); `edges`: `from`, `to`, `label`. A decision needs at least two labelled edges |
+| `table` | `columns` 2 to 5, `rows` 1 to 8 |
+
+- Use real numbers with a source in `citation_tag`. For a typical curve without data put "Schematic" in the title.
+- Give enough points for a smooth curve: lines join the points exactly, nothing is smoothed.
+- Series differ by colour and by dash, never by red and green alone.
+- Text shrinks a little to fit. If it still does not fit, the render stops and says which text: shorten it or split the scene.

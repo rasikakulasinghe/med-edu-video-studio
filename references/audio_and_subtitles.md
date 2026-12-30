@@ -1,27 +1,24 @@
-# Audio, Sound Design & Medical Subtitles Playbook
+# Voice, sound and subtitles
 
-## 1. Sound, Music & SFX Matrix
+| `audio.sound_mode` | Result |
+| :--- | :--- |
+| `silent` | no audio track, for a voice added in CapCut |
+| `narration_only` | voice at -14 LUFS |
+| `narration_sfx_music` | voice with music lowered under it and optional cues |
+| `music_only` | music or soft cues, no voice, at -20 LUFS |
 
-| Setting | Options | Behavior & When to Use |
-| :--- | :--- | :--- |
-| `audio.sound_mode` | `silent` · `narration_only` · `narration_sfx_music` | `silent`: zero audio tracks (`-an`; CapCut voiceover or kiosk, `<= 190 WPM` reading pace). `narration_only`: dry voice normalized via 2-pass `loudnorm` to `-14 LUFS`, `TP -1.5 dB` (`48 kHz` stereo AAC-LC). `narration_sfx_music`: voice-first `-14 LUFS` mix with ducked music/SFX. |
-| `audio.background_music` | `none` · `ambient_bed` · `custom` (`--music-file`) | `none` (default for CapCut scoring across clips); `ambient_bed` (low-passed harmonic clinical pad) or `custom` track sidechain-ducked under narration (`sidechaincompress`). |
-| `audio.event_sfx` | `none` · `visual_only` · `subtle_clinical` · `custom` (`--sfx-file`) | `visual_only` (default for CapCut SFX); `subtle_clinical` (soft low-passed transition cues on scenes 2+, up to 24 cues) or `custom` user SFX stem. |
+## Voice
 
-## 2. Narration Acquisition, PHI Safety & Timing Rules
+- **Uploaded recording**: `audio_pipeline.py <P> --audio <file>` right after `project_init.py`. The pictures follow the voice; it is never stretched or cut. A silent file is refused.
+- **Generated voice**: only after Gate 2, so that edits cost nothing. Before that, `--estimate-only` gives the timing. Then `--tts kokoro` (free, offline), `gemini` (`GEMINI_API_KEY`) or `elevenlabs` (`ELEVENLABS_API_KEY`). The text spoken is the `narration` of each scene. Scene lengths follow the voice and stay approved. Unchanged scenes are not generated again.
+- Listen to drug names, doses and abbreviations, or ask the user to. Write difficult ones as they are spoken ("twenty five milligrams") in `narration` and as they are read in `subtitle_text`.
+- Cloud voices receive the text: confirm that it has no patient details.
 
-1. **Pictures always follow the real voice:** Never time-stretch, speed-ramp, or pitch-shift a clinician's uploaded recording unless explicitly requested. If `build/voice.wav` exceeds total scene duration by `> 0.5 s`, `audio_master.py` emits a truncation warning — extend scene durations to avoid clipping speech.
-2. **Audio-first intake (when user uploads audio):** Run `python3 <skill>/scripts/audio_pipeline.py <P> --audio <file>` right after workspace init. Normalizes to `48 kHz` mono `build/voice.wav` (also handed over as a clean CapCut stem), measures exact duration via `ffprobe`, and creates `build/words.json` (Whisper honors `MED_EDU_OFFLINE=1` with `local_files_only=True`).
-3. **Defer TTS until after Gate 2 approval (when generating AI voiceover):**
-   - During Stage 3 (Gate 2 storyboard review), run `audio_pipeline.py <P> --estimate-only` so clinical wording, dosages, and scene pacing edits **never waste TTS credits**.
-   - Once Gate 2 is approved (`storyboard_build.py <P> --approve`), confirm clinical text is **PHI-de-identified** before calling cloud TTS, synthesize via `--tts kokoro|gemini|elevenlabs` (abbreviation-safe sentence chunking for `Dr.`, `vs.`, `Fig.`), and adjust scene durations proportionally if drift `> 1.5 s`:
-     - `kokoro` — free offline local neural narrator (no API key; works with `--offline`).
-     - `gemini` — requires `GEMINI_API_KEY` env var (default voice: `Charon`; blocked under `MED_EDU_OFFLINE=1`).
-     - `elevenlabs` — requires `ELEVENLABS_API_KEY` env var (validated `voice_id`; blocked under `MED_EDU_OFFLINE=1`).
+## Subtitles
 
-## 3. Glossary-Locked Subtitles (CapCut `.srt` / `.vtt` & Scaled Burned-In `.ass`)
+`subtitles.mode`: `off`, `soft_srt_vtt` (file for CapCut), `burned_in`, `both`. Run `clinical_glossary.py build <P>` first, then `subtitle_engine.py <P>` after the voice.
 
-- Supported modes (`subtitles.mode`): `off`, `burned_in`, `soft_srt_vtt`, `both` (`output/subtitles.srt` imports directly onto CapCut's caption track).
-- Always run `clinical_glossary.py build <P>` first so `subtitle_engine.py` locks single terms, multi-word clinical phrases (`Terminologia Anatomica`, `PAS stain`), and 2+ letter acronyms (`MI`, `AF`, `CT`, `HFrEF`, `STEMI`, `CYP3A4`) while protecting clinical antonyms (`hypo-`/`hyper-`, `systolic`/`diastolic`, `anterior`/`posterior`, `medial`/`lateral`, `agonist`/`antagonist`, `benign`/`malignant`, `afferent`/`efferent`).
-- **Line limits:** max `42 chars/line` (`16:9`), `34 chars/line` (`1:1`), or `28 chars/line` (`9:16`), max `2 lines` per cue.
-- **Proportionally scaled safe zones (`720p` / `1080p` / `4K`):** ASS typography and margins scale by `min(w, h) / 1080.0`, keeping burned-in captions above bottom `68 px × scale` (`16:9` & `1:1`) or `280 px × scale` (`9:16`).
+- The words are the author's. Only letter case of known terms is corrected. `--spelling british` or `american` converts spelling; the default keeps the author's.
+- Numbers stay with their units on one line. At most 2 lines of 42 characters (34 square, 28 vertical).
+- Read `build/subtitle_checks.txt`: possible misspellings, mixed spelling, lines that are too fast.
+- Sinhala, Tamil, Greek letters and medical symbols use the fonts in `assets/fonts`.

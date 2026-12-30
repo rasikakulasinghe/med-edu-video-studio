@@ -333,6 +333,9 @@ def validate_storyboard(
                 if not ok:
                     e.append(f"the anchor of '{callout_text(c)}' must be [x, y] as fractions of the picture (0 to 1).")
 
+        if mode == "3d_anatomy" and any(isinstance(c, dict) and c.get("anchor") for c in callouts) and scene_engines(sc, project) == ["blender_bpy"]:
+            w.append("Blender scenes show labels without pointer lines, so the anchors are not used. Use open_mesh_threejs if a label must point.")
+
         motion = sc.get("motion")
         if motion is not None and motion not in MOTIONS:
             e.append(f"motion '{motion}' is unknown; use one of {', '.join(MOTIONS)}.")

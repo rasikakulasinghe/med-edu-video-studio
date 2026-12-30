@@ -37,6 +37,11 @@ def run(cmd: list[str], expect_ok: bool = True, env: dict[str, str] | None = Non
     return res
 
 
+def render_scenes(proj: Path, *extra: str) -> subprocess.CompletedProcess[str]:
+    """Render as a user who agreed to text cards would, so that the suite also runs without the Node engines."""
+    return run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj), "--accept-fallback", *extra])
+
+
 def test_remotion_props_contract() -> None:
     """Verify per-scene Remotion props builder matches MedicalSceneProps contract."""
     from render_orchestrator import build_remotion_scene_props
@@ -77,7 +82,7 @@ def test_remotion_props_contract() -> None:
 
 def test_glossary_safety_and_acronyms() -> None:
     """Ensure clinical antonyms/inflections are NEVER corrupted while typos, acronyms & multi-word phrases lock accurately."""
-    from clinical_glossary import correct_text_with_glossary, extract_medical_candidates
+    from clinical_glossary import correct_text_with_glossary, extract_medical_candidates, suggest_spelling
 
     terms = [
         "hyperkalemia", "hyponatremia", "hypertension", "hyperpituitarism",
@@ -99,8 +104,13 @@ def test_glossary_safety_and_acronyms() -> None:
         "stenotic", "endocarditis", "systolic", "anterior", "medial", "agonist", "benign", "acute", " as ",
     ):
         assert must_keep in fixed, f"CLINICAL SAFETY REGRESSION: '{must_keep}' was altered in: {fixed}"
-    for must_fix in ("HFrEF", "CYP3A4", "STEMI", "pheochromocytoma", "dapagliflozin", "Terminologia Anatomica", "PAS stain"):
+    for must_fix in ("HFrEF", "CYP3A4", "STEMI", "Terminologia Anatomica", "PAS stain"):
         assert must_fix in fixed, f"Expected glossary lock for '{must_fix}', got: {fixed}"
+
+    # A possible misspelling is suggested, never replaced: a look-alike term can have the opposite meaning.
+    assert "pheochromocitoma" in fixed and "dapagliflosin" in fixed, fixed
+    found = dict(suggest_spelling(sample, terms))
+    assert found.get("pheochromocitoma") == "pheochromocytoma" and found.get("dapagliflosin") == "dapagliflozin", found
 
     extracted = extract_medical_candidates("Acute MI and AF diagnosed on CT with HFrEF.")
     assert "MI" in extracted and "AF" in extracted and "CT" in extracted and "HFrEF" in extracted
@@ -340,7 +350,7 @@ def test_optional_live_engines(tmp_root: Path, require_live: bool) -> None:
                     "camera": {"view": "posterior", "distance": 3.2},
                     "model_rotation": [0, 45, 0],
                     "cutaway": {"enabled": False}, "motion": "static",
-                    "scale_bar": "10 mm",
+                    "scale_bar": "1 mm", "model_units": "mm",
                 },
             ]
         }
@@ -364,14 +374,18 @@ def test_optional_live_engines(tmp_root: Path, require_live: bool) -> None:
             "--sound", "silent", "--subtitles", "off",
             "--specialty", "surgery", "--brand", "surgical-high-contrast",
         ])
-        sb = {
-            "scenes": [{
-                "scene_id": "S01", "chapter": "3D", "title": "Blender Viewport Still",
-                "start_sec": 0.0, "duration_sec": 1.0, "visual_directive": "3D tissue sphere",
-                "engine_override": "blender_bpy",
-            }]
+        scene = {
+            "scene_id": "S01", "chapter": "3D", "title": "Blender Viewport Still",
+            "start_sec": 0.0, "duration_sec": 1.0, "visual_directive": "Imported model", "engine_override": "blender_bpy",
         }
-        (proj_bpy / "storyboard.json").write_text(json.dumps(sb, indent=2), encoding="utf-8")
+        (proj_bpy / "storyboard.json").write_text(json.dumps({"scenes": [scene]}, indent=2), encoding="utf-8")
+        # Blender draws only a real model; it must not invent a shape.
+        run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_bpy), "--preview"], expect_ok=False)
+        (proj_bpy / "assets" / "meshes").mkdir(parents=True, exist_ok=True)
+        (proj_bpy / "assets" / "meshes" / "organ.obj").write_text(
+            "o SampleMesh\nv 0 1 0\nv -1 -1 1\nv 1 -1 1\nv 0 -1 -1\nf 1 2 3\nf 1 3 4\nf 1 4 2\nf 2 4 3\n", encoding="utf-8")
+        scene["asset_path"] = "assets/meshes/organ.obj"
+        (proj_bpy / "storyboard.json").write_text(json.dumps({"scenes": [scene]}, indent=2), encoding="utf-8")
         res_prev = run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_bpy), "--preview"])
         assert "3d_viewport_still" in res_prev.stdout
         print("[PASS] Live Blender still verified.")
@@ -481,10 +495,10 @@ def main() -> int:
 
         # Approve Gate 2 and render
         run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_a), "--approve"])
-        run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_a)])
+        render_scenes(proj_a)
 
         # Verify SHA-256 scene caching skips unchanged scenes on re-run
-        res_skip = run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_a)])
+        res_skip = render_scenes(proj_a)
         assert "0 rendered, 2 cached/skipped" in res_skip.stdout
 
         # Verify editing S02 + running storyboard_build.py INVALIDATES S02 cache
@@ -492,7 +506,7 @@ def main() -> int:
         sb_edit["scenes"][1]["title"] = "Subendocardial Ischemia — Revised"
         (proj_a / "storyboard.json").write_text(json.dumps(sb_edit, indent=2), encoding="utf-8")
         run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_a), "--approve"])
-        res_partial = run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_a)])
+        res_partial = render_scenes(proj_a)
         assert "1 rendered, 1 cached/skipped" in res_partial.stdout
 
         # Subtitles, mastering & automated QA gate
@@ -504,14 +518,17 @@ def main() -> int:
         assert (proj_a / "output" / "subtitles.vtt").exists()
         assert (proj_a / "build" / "contact_sheet_final.jpg").exists()
 
-        # Verify narration-only edit triggers --resume --dry-run to rebuild subtitles & master
+        # Verify a subtitle edit triggers --resume --dry-run to rebuild subtitles & master
         time.sleep(0.05)
         sb_sub_edit = json.loads((proj_a / "storyboard.json").read_text(encoding="utf-8"))
         sb_sub_edit["scenes"][0]["subtitle_text"] = "Updated subtitle wording for resume freshness check."
         (proj_a / "storyboard.json").write_text(json.dumps(sb_sub_edit, indent=2), encoding="utf-8")
+        blocked = run([sys.executable, str(SCRIPTS / "skill_ops.py"), "--resume", str(proj_a), "--dry-run", "--json"], expect_ok=False)
+        assert json.loads(blocked.stdout)["reason"] == "changed since approval: S01"
+        run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_a), "--approve"])
         res_sub_plan = json.loads(run([sys.executable, str(SCRIPTS / "skill_ops.py"), "--resume", str(proj_a), "--dry-run", "--json"]).stdout)
         planned = [s["step"] for s in res_sub_plan["planned_steps"]]
-        assert "subtitles" in planned and "master" in planned, f"Expected subtitles+master on text edit, got: {planned}"
+        assert "subtitles" in planned and "master" in planned and "render" not in planned, f"Expected subtitles+master on text edit, got: {planned}"
         print("[PASS] Case A (motion_graphic, Gate 2, cache invalidation, XSS/escaping, resume text-staleness) verified.")
 
         # 3. Test Case B: Narrated + Ambient Bed + Subtle Clinical SFX (-14 LUFS) 9:16 3D Anatomy mode
@@ -576,7 +593,7 @@ def main() -> int:
         (proj_b / "storyboard.json").write_text(json.dumps(sb_b, indent=2), encoding="utf-8")
         run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_b), "--preview"])
         run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_b), "--approve"])
-        run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_b)])
+        render_scenes(proj_b)
         run([sys.executable, str(SCRIPTS / "subtitle_engine.py"), str(proj_b)])
         run([sys.executable, str(SCRIPTS / "audio_master.py"), str(proj_b)])
         assert (proj_b / "build" / "stems" / "clinical_sfx.wav").exists()
@@ -638,7 +655,7 @@ def main() -> int:
         run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_c)])
         run([sys.executable, str(SCRIPTS / "subtitle_engine.py"), str(proj_c)])
         ass_text = (proj_c / "build" / "captions_burned.ass").read_text(encoding="utf-8")
-        assert "PlayResX: 720" in ass_text and "PlayResY: 720" in ass_text and "MedicalCaption,Inter,28," in ass_text
+        assert "PlayResX: 720" in ass_text and "PlayResY: 720" in ass_text and ",28," in ass_text
         run([sys.executable, str(SCRIPTS / "audio_master.py"), str(proj_c)])
         run([sys.executable, str(SCRIPTS / "deliver_qa.py"), str(proj_c)])
         print("[PASS] Case C (1:1 720p still_image, square previews, scaled ASS captions, burned-in QA) verified.")

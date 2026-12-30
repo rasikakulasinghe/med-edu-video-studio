@@ -1,14 +1,10 @@
-# Mode 3 — B-Roll Clip Playbook (Clinical, Lab & Surgical Footage)
+# Clinical footage
 
-Use this mode when assembling clinical demonstration footage, endoscopy/laparoscopy clips, laboratory workflows, or stock healthcare visuals with postgraduate commentary and lower-thirds.
+1. **The user's footage** first: `asset_fetch.py <P> --source register --kind broll --file <clip>`. Confirm consent and that faces, names and voices of patients are removed. The original sound is not used.
+2. **Stock**: `--source pexels` (`PEXELS_API_KEY`) or `pixabay` (`PIXABAY_API_KEY`) with `--query`.
+3. **Generated**: `--source runway --file <start image>` (`RUNWAY_API_KEY`) or `kling` (`KLING_API_KEY`). Use only for general scenes, never for anatomy, procedures or findings.
 
-## Asset Sourcing Hierarchy
-1. **User-supplied clips:** Register clinician-recorded or de-identified institutional clips via `asset_fetch.py <P> --source register --kind broll --file <clip.mp4>`.
-2. **Free stock repositories:** Search Pexels (`PEXELS_API_KEY`) or Pixabay (`PIXABAY_API_KEY`) via `asset_fetch.py <P> --source pexels --query "..."`.
-3. **Optional AI video APIs:** When `GEMINI_API_KEY` (Veo), `RUNWAY_API_KEY`, or `KLING_API_KEY` is configured, generate short 4–8 s B-roll clips for scenes where real footage is unavailable; inspect every clip for visual/clinical plausibility at Gate 2.
-
-## Editorial Rules
-- Cut to narration beats (`3–7 s` average shot length; longer for continuous procedural steps).
-- Normalize frame rate (`24`, `30`, or `60 fps` CFR), aspect ratio (`16:9`, `9:16`, or `1:1` center-weighted crop across `720p`/`1080p`/`4K`), clean CapCut edges (`fade_edges: false` by default), and subtle exposure consistency across clips. Independent B-roll chunks render in parallel via `--workers`.
-- Pair every clip with clean clinical lower-thirds or structured key-point callouts from `brand.json`.
-- Record every clip's license and source in `assets_license.md` (and confirm PHI de-identification before uploading any reference image to cloud video APIs).
+- The whole frame is shown. `"fit": "cover"` fills the frame and crops; do not use it when a finding, ruler or side marker is near the edge.
+- A clip shorter than its scene holds its last frame. `"loop_clip": true` repeats it (ultrasound loops).
+- Labels and anchors work as for images; an anchor is a fixed place on the picture, so use it only for steady shots.
+- 3 to 7 seconds per shot; longer for a procedure step.
