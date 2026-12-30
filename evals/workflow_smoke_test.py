@@ -482,7 +482,8 @@ def main() -> int:
         run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_d), "--approve"])
         run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_d)])
         run([sys.executable, str(SCRIPTS / "audio_master.py"), str(proj_d)])
-        run([sys.executable, str(SCRIPTS / "deliver_qa.py"), str(proj_d)])
+        qa_d = run([sys.executable, str(SCRIPTS / "deliver_qa.py"), str(proj_d)])
+        assert "CapCut Join: PASS" in qa_d.stdout, f"Expected CapCut Join: PASS in QA output, got: {qa_d.stdout}"
 
         # 6. Test Case E: Asset provider CLI wiring (Pixabay, Runway, Kling fail cleanly when API keys unset)
         clean_env = {k: v for k, v in os.environ.items() if k not in {"PIXABAY_API_KEY", "RUNWAY_API_KEY", "KLING_API_KEY"}}
@@ -627,7 +628,26 @@ def test_skill_ops_cli(tmp_root: Path, rendered_project: Path) -> None:
     qa_ped = json.loads(run([sys.executable, ops, "--qa", str(tts_proj), "--json"]).stdout)
     assert len(qa_ped["pedagogy_warnings"]) >= 3 and qa_ped["status"] == "PASS_WITH_WARNINGS"
 
-    print("[PASS] skill_ops.py CLI parameters, pedagogy linter & MED_EDU_OFFLINE enforcement verified.")
+    # CapCut clip init parameters (--resolution, 1:1 aspect, --scene-style, --bg-music, --sfx, --reference-file)
+    ref_img = tmp_root / "ref_diagram.txt"
+    ref_img.write_text("User reference clinical notes.\n", encoding="utf-8")
+    clip_proj = tmp_root / "capcut-clip-4k"
+    run([
+        sys.executable, str(SCRIPTS / "project_init.py"), str(clip_proj),
+        "--title", "Triangle of Calot Clip", "--mode", "3d_anatomy",
+        "--scene-style", "3d_anatomy_animation", "--aspect", "1:1", "--resolution", "4k",
+        "--duration", "20", "--sound", "silent", "--bg-music", "none", "--sfx", "visual_only",
+        "--subtitles", "off", "--reference-file", str(ref_img),
+    ])
+    clip_meta = json.loads((clip_proj / "project.json").read_text(encoding="utf-8"))
+    assert clip_meta["video"]["width"] == 2160 and clip_meta["video"]["height"] == 2160
+    assert clip_meta["video"]["resolution"] == "4k" and clip_meta["video"]["delivery_format"] == "capcut_clip"
+    assert clip_meta["video"]["scene_style"] == "3d_anatomy_animation"
+    assert clip_meta["audio"]["background_music"] == "none" and clip_meta["audio"]["event_sfx"] == "visual_only"
+    assert clip_meta["intake"]["reference_files"] == ["assets/references/ref_diagram.txt"]
+    assert (clip_proj / "assets" / "references" / "ref_diagram.txt").exists()
+
+    print("[PASS] skill_ops.py CLI parameters, CapCut clip specs, pedagogy linter & MED_EDU_OFFLINE enforcement verified.")
 
 
 if __name__ == "__main__":

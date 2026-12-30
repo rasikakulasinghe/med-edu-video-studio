@@ -40,13 +40,36 @@ def parse_args() -> argparse.Namespace:
         default="",
         help="Comma-separated 3D engines when mode=3d_anatomy: open_mesh_threejs,procedural_threejs,blender_bpy",
     )
-    parser.add_argument("--aspect", default="16:9", choices=["16:9", "9:16"])
+    parser.add_argument("--aspect", default="16:9", choices=["16:9", "9:16", "1:1"])
+    parser.add_argument(
+        "--resolution",
+        default="1080p",
+        choices=["720p", "1080p", "4k"],
+        help="Target output resolution tier (default: 1080p).",
+    )
     parser.add_argument("--fps", type=int, default=30, choices=[24, 30, 60])
-    parser.add_argument("--duration", type=float, default=90.0, help="Target duration in seconds.")
+    parser.add_argument("--duration", type=float, default=30.0, help="Target clip/section duration in seconds.")
+    parser.add_argument(
+        "--scene-style",
+        default="",
+        help="Optional descriptive scene style (e.g. infographic, 2d_animation, 3d_anatomy_animation, still_image).",
+    )
     parser.add_argument(
         "--sound",
         default="narration_sfx_music",
         choices=["silent", "narration_only", "narration_sfx_music"],
+    )
+    parser.add_argument(
+        "--bg-music",
+        default="none",
+        choices=["none", "ambient_bed", "custom"],
+        help="Background music preference (default: none for CapCut editing).",
+    )
+    parser.add_argument(
+        "--sfx",
+        default="none",
+        choices=["none", "visual_only", "subtle_clinical", "custom"],
+        help="Event animation & action sound preference.",
     )
     parser.add_argument(
         "--tts",
@@ -69,9 +92,30 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--topic", default="", help="Optional raw topic description.")
     parser.add_argument("--script-file", default="", help="Optional existing script path to copy in.")
     parser.add_argument("--audio-file", default="", help="Optional existing audio path to register.")
+    parser.add_argument(
+        "--reference-file",
+        action="append",
+        default=[],
+        help="Optional user reference attachment path (graphics, 3D model, slide, or notes); repeatable.",
+    )
     parser.add_argument("--no-citations", action="store_true", help="Disable on-screen citation tags.")
     parser.add_argument("--no-disclaimer", action="store_true", help="Disable educational disclaimer.")
     return parser.parse_args()
+
+
+def _resolve_dimensions(aspect: str, resolution: str) -> tuple[int, int]:
+    table = {
+        ("16:9", "720p"): (1280, 720),
+        ("16:9", "1080p"): (1920, 1080),
+        ("16:9", "4k"): (3840, 2160),
+        ("9:16", "720p"): (720, 1280),
+        ("9:16", "1080p"): (1080, 1920),
+        ("9:16", "4k"): (2160, 3840),
+        ("1:1", "720p"): (720, 720),
+        ("1:1", "1080p"): (1080, 1080),
+        ("1:1", "4k"): (2160, 2160),
+    }
+    return table[(aspect, resolution)]
 
 
 def main() -> int:
@@ -82,10 +126,7 @@ def main() -> int:
         print(f"ERROR: --duration must be between 1 and 3600 seconds (got {args.duration}).", file=sys.stderr)
         return 2
 
-    if args.aspect == "16:9":
-        width, height = 1920, 1080
-    else:
-        width, height = 1080, 1920
+    width, height = _resolve_dimensions(args.aspect, args.resolution)
 
     engines_3d: list[str] = []
     if args.mode == "3d_anatomy":
@@ -120,11 +161,20 @@ def main() -> int:
     else:
         src_audio = None
 
+    src_refs: list[Path] = []
+    for rf in args.reference_file:
+        rp = Path(rf).resolve()
+        if not rp.is_file():
+            print(f"ERROR: Reference file not found: {rp}", file=sys.stderr)
+            return 2
+        src_refs.append(rp)
+
     for sub in (
         "assets/stills",
         "assets/broll",
         "assets/meshes",
         "assets/audio",
+        "assets/references",
         "scenes",
         "build/previews",
         "build/chunks",
@@ -150,6 +200,12 @@ def main() -> int:
         source_audio.append(str(dst_audio.relative_to(project_dir)))
         has_audio = True
 
+    staged_refs: list[str] = []
+    for rp in src_refs:
+        dst_ref = project_dir / "assets" / "references" / rp.name
+        safe_copy(rp, dst_ref)
+        staged_refs.append(str(dst_ref.relative_to(project_dir)))
+
     now = utc_now()
     project = {
         "schema_version": "1.0.0",
@@ -162,13 +218,17 @@ def main() -> int:
             "has_script": has_script,
             "has_audio": has_audio,
             "source_audio_files": source_audio,
+            "reference_files": staged_refs,
             "topic": args.topic or args.title,
             "target_level": args.level,
         },
         "video": {
             "mode": args.mode,
+            "scene_style": args.scene_style or args.mode,
+            "delivery_format": "capcut_clip",
             "engines_3d": engines_3d,
             "aspect_ratio": args.aspect,
+            "resolution": args.resolution,
             "width": width,
             "height": height,
             "fps": args.fps,
@@ -177,6 +237,8 @@ def main() -> int:
         },
         "audio": {
             "sound_mode": args.sound,
+            "background_music": args.bg_music,
+            "event_sfx": args.sfx,
             "tts_provider": "user_upload" if has_audio else args.tts,
             "voice_id": "",
             "target_lufs": -14.0,

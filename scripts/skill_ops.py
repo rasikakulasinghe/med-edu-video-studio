@@ -100,8 +100,10 @@ STUDIO_PRESETS: dict[str, Any] = {
     "sound_modes": ["silent", "narration_only", "narration_sfx_music"],
     "tts_providers": ["none", "user_upload", "kokoro", "gemini", "elevenlabs"],
     "subtitle_modes": ["off", "burned_in", "soft_srt_vtt", "both"],
-    "aspect_ratios": ["16:9", "9:16"],
+    "aspect_ratios": ["16:9", "9:16", "1:1"],
+    "resolutions": ["720p", "1080p", "4k"],
     "fps_options": [24, 30, 60],
+    "delivery_format": "capcut_clip",
 }
 
 _TTF_CANDIDATES = (
@@ -1306,7 +1308,8 @@ def cmd_presets(args: argparse.Namespace) -> int:
     lines.append(f"Sound Modes    : {', '.join(STUDIO_PRESETS['sound_modes'])}")
     lines.append(f"TTS Providers  : {', '.join(STUDIO_PRESETS['tts_providers'])}")
     lines.append(f"Subtitle Modes : {', '.join(STUDIO_PRESETS['subtitle_modes'])}")
-    lines.append(f"Aspect / FPS   : {', '.join(STUDIO_PRESETS['aspect_ratios'])} @ {', '.join(map(str, STUDIO_PRESETS['fps_options']))} fps")
+    lines.append(f"Aspect / Res   : {', '.join(STUDIO_PRESETS['aspect_ratios'])} | {', '.join(STUDIO_PRESETS['resolutions'])} @ {', '.join(map(str, STUDIO_PRESETS['fps_options']))} fps")
+    lines.append(f"Delivery Format: {STUDIO_PRESETS['delivery_format']} (CFR H.264 High yuv420p BT.709 SAR 1:1 +faststart)")
     _emit(payload, args.json, lines)
     return 0
 

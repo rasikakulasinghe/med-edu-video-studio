@@ -148,8 +148,11 @@ try {
       [
         "-y", "-v", "error",
         "-f", "image2pipe", "-vcodec", "png", "-framerate", String(fps), "-i", "-",
-        "-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p", "-crf", "18",
-        "-r", String(fps), "-an", outPath,
+        "-vf", "setsar=1,format=yuv420p",
+        "-c:v", "libx264", "-profile:v", "high", "-preset", "fast", "-pix_fmt", "yuv420p", "-crf", "18",
+        "-r", String(fps), "-g", String(Math.max(1, fps)),
+        "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+        "-movflags", "+faststart", "-an", outPath,
       ],
       { stdio: ["pipe", "inherit", "inherit"] }
     );

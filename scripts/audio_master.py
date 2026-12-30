@@ -154,9 +154,18 @@ def main() -> int:
             pre_norm_wav.unlink(missing_ok=True)
 
     # Single-pass final mux: stream-copy video when no burned subtitles (instant, lossless!),
-    # falling back to single-pass H.264 encode only if chunks have heterogeneous codecs or subtitles are burned in.
+    # falling back to single-pass CapCut-safe H.264 encode if chunks differ or subtitles are burned in.
+    fps = int(project["video"]["fps"])
     audio_inputs = ["-i", str(master_wav)] if master_wav is not None else []
-    audio_maps = ["-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-b:a", "192k", "-shortest"] if master_wav is not None else ["-map", "0:v:0", "-an"]
+    audio_maps = (
+        ["-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-profile:a", "aac_low", "-ar", "48000", "-ac", "2", "-b:a", "192k", "-shortest"]
+        if master_wav is not None
+        else ["-map", "0:v:0", "-an"]
+    )
+    if burn_subs:
+        vf_args = ["-vf", f"setsar=1,ass={ass_path.name},format=yuv420p"]
+    else:
+        vf_args = ["-vf", "setsar=1,format=yuv420p"]
 
     used_copy = False
     if not burn_subs:
@@ -180,7 +189,9 @@ def main() -> int:
             *audio_inputs,
             *vf_args,
             *audio_maps,
-            "-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p", "-crf", "18",
+            "-c:v", "libx264", "-profile:v", "high", "-preset", "fast", "-pix_fmt", "yuv420p", "-crf", "18",
+            "-r", str(fps), "-g", str(max(1, fps)),
+            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
             "-movflags", "+faststart",
             str(final_mp4),
         ]

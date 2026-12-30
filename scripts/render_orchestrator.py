@@ -28,6 +28,32 @@ from common import (
 )
 
 
+def capcut_video_encode_args(fps: int) -> list[str]:
+    """Return CapCut-compatible H.264 High yuv420p CFR BT.709 faststart FFmpeg encode flags."""
+    return [
+        "-c:v", "libx264",
+        "-profile:v", "high",
+        "-preset", "fast",
+        "-crf", "18",
+        "-pix_fmt", "yuv420p",
+        "-r", str(fps),
+        "-g", str(max(1, fps)),
+        "-colorspace", "bt709",
+        "-color_primaries", "bt709",
+        "-color_trc", "bt709",
+        "-movflags", "+faststart",
+    ]
+
+
+def _optional_edge_fade(scene: dict[str, Any], dur: float, max_fade: float = 0.35) -> str:
+    """Only apply fade-to-black if explicitly requested; default to clean full-frame cuts for CapCut joins."""
+    if not scene.get("fade_edges"):
+        return ""
+    fade_d = min(max_fade, dur / 4.0)
+    fade_out_st = max(0.0, dur - fade_d)
+    return f",fade=t=in:st=0:d={fade_d:.3f},fade=t=out:st={fade_out_st:.3f}:d={fade_d:.3f}"
+
+
 def render_motion_card_fallback(
     scene: dict[str, Any],
     project: dict[str, Any],
@@ -110,13 +136,12 @@ def render_motion_card_fallback(
 
     img.save(base_png)
     try:
-        fade_d = min(0.35, dur / 4.0)
-        fade_out_st = max(0.0, dur - fade_d)
+        fade_expr = _optional_edge_fade(scene, dur, max_fade=0.35)
         # Single-frame input (no -loop 1) + progress-based zoompan avoids redundant loop decoding & caps smoothly across any fps/duration
         vf = (
             f"zoompan=z='1+0.04*min(1,on/{max(1, frames)})':d={frames}:"
             f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={w}x{h}:fps={fps},"
-            f"setsar=1,fade=t=in:st=0:d={fade_d:.3f},fade=t=out:st={fade_out_st:.3f}:d={fade_d:.3f},format=yuv420p"
+            f"setsar=1{fade_expr},format=yuv420p"
         )
         subprocess.run(
             [
@@ -130,14 +155,7 @@ def render_motion_card_fallback(
                 f"{dur:.3f}",
                 "-vf",
                 vf,
-                "-c:v",
-                "libx264",
-                "-preset",
-                "fast",
-                "-crf",
-                "18",
-                "-r",
-                str(fps),
+                *capcut_video_encode_args(fps),
                 "-an",
                 str(out_mp4),
             ],
@@ -170,15 +188,14 @@ def render_still_image_scene(
     fps = int(project["video"]["fps"])
     dur = float(scene["duration_sec"])
     frames = max(1, int(round(dur * fps)))
-    fade_d = min(0.35, dur / 4.0)
-    fade_out_st = max(0.0, dur - fade_d)
+    fade_expr = _optional_edge_fade(scene, dur, max_fade=0.35)
 
     vf = (
         f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
         f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color={brand['palette']['background']},"
         f"zoompan=z='1+0.08*min(1,on/{max(1, frames)})':d={frames}:"
         f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={w}x{h}:fps={fps},"
-        f"setsar=1,fade=t=in:st=0:d={fade_d:.3f},fade=t=out:st={fade_out_st:.3f}:d={fade_d:.3f},format=yuv420p"
+        f"setsar=1{fade_expr},format=yuv420p"
     )
     subprocess.run(
         [
@@ -192,14 +209,7 @@ def render_still_image_scene(
             f"{dur:.3f}",
             "-vf",
             vf,
-            "-c:v",
-            "libx264",
-            "-preset",
-            "fast",
-            "-crf",
-            "18",
-            "-r",
-            str(fps),
+            *capcut_video_encode_args(fps),
             "-an",
             str(out_mp4),
         ],
@@ -229,11 +239,10 @@ def render_broll_scene(
     h = int(project["video"]["height"])
     fps = int(project["video"]["fps"])
     dur = float(scene["duration_sec"])
-    fade_d = min(0.3, dur / 4.0)
-    fade_out_st = max(0.0, dur - fade_d)
+    fade_expr = _optional_edge_fade(scene, dur, max_fade=0.3)
     vf = (
-        f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps={fps},"
-        f"fade=t=in:st=0:d={fade_d:.3f},fade=t=out:st={fade_out_st:.3f}:d={fade_d:.3f},format=yuv420p"
+        f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps={fps}"
+        f"{fade_expr},format=yuv420p"
     )
     subprocess.run(
         [
@@ -249,14 +258,7 @@ def render_broll_scene(
             f"{dur:.3f}",
             "-vf",
             vf,
-            "-c:v",
-            "libx264",
-            "-preset",
-            "fast",
-            "-crf",
-            "18",
-            "-r",
-            str(fps),
+            *capcut_video_encode_args(fps),
             "-an",
             str(out_mp4),
         ],

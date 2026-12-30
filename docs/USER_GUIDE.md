@@ -165,21 +165,21 @@ Never paste keys into chat or commit them inside project files. Export them in y
 
 ---
 
-## 4. Choosing Your Input Options
+## 4. Choosing Your Clip Requirements (CapCut-Ready Production)
 
-When prompting Antigravity to make a video, you can provide **any subset** of these options (the agent asks once for anything missing):
+Every run produces a **medically accurate video clip or section** built from your references so you can join clips cleanly in **CapCut**. If you provide a simple idea/story, the skill captures anything you already mentioned and asks only for the remaining requirements via **one-requirement-per-tab clickable multiple-choice cards** (`(Recommended)` first, custom write-in last):
 
-| Parameter | Options |
+| Requirement Tab | Options |
 | :--- | :--- |
-| **Content Input** | `script + audio` · `script only` · `audio only` · `topic + duration` |
-| **Visual Mode** *(1 per video)* | `motion_graphic` · `still_image` · `broll_clip` · `3d_anatomy` |
-| **3D Sub-Engines** *(only for `3d_anatomy`)* | Pick one or combine: `open_mesh_threejs` (BodyParts3D/Z-Anatomy/NIH 3D `.glb`), `procedural_threejs` (built-in organ presets: `heart`, `vessel`, `biliary`, `brain`, `kidney`/`nephron`, `lung`, `synapse`/`neuron`, `cell`), `blender_bpy` (photoreal Blender CGI) |
-| **Format & FPS** | `16:9` (1920×1080) or `9:16` (1080×1920), `24`, `30`, or `60` fps |
-| **Duration** | `30 s` short up to `15+ min` lecture (auto-locked to audio duration if audio is uploaded) |
-| **Sound Mode** | `silent` (0 audio streams) · `narration_only` (2-pass `-14 LUFS` voice) · `narration_sfx_music` (voice + subtle sidechain-ducked clinical ambient bed at `-14 LUFS`) |
-| **Subtitle Mode** | `off` · `burned_in` · `soft_srt_vtt` · `both` (Whisper word-synced or character-weighted, polarity-safe medical glossary lock) |
-| **Specialty Glossary** | `cardiology` · `neurology` · `neurosurgery` · `surgery` · `anatomy` · `pharmacology` · `pathology` · `radiology` · `internal_medicine` · `all` |
-| **Brand Kit Preset** | `clinical-dark-studio` · `academic-journal-light` · `surgical-high-contrast` · or your custom institutional kit |
+| **1. Clip Duration** | `5–15 s micro-clip` · `15–30 s section` · `30–60 s segment` · `1–3 min module` *(auto-locked if audio uploaded)* |
+| **2. Aspect Ratio** | `16:9` (widescreen) · `9:16` (vertical) · `1:1` (square) |
+| **3. Resolution** | `1080p` Full HD *(default)* · `4K` UHD · `720p` HD draft |
+| **4. Scene Type / Visual Mode** *(1 per clip)* | `3D Anatomy Animation` (`3d_anatomy`: `open_mesh_threejs`, `procedural_threejs`, `blender_bpy`) · `Infographic / Motion Graphic` (`motion_graphic`) · `2D Medical Animation` (`motion_graphic`) · `Still Image` (`still_image`) · `Clinical B-Roll Clip` (`broll_clip`) |
+| **5. Colour Theme & Style** | `clinical-dark-studio` · `surgical-high-contrast` · `academic-journal-light` · or custom palette/brand kit |
+| **6. Voiceover** | `None / Silent` *(add in CapCut)* · `User-supplied audio` · `AI TTS` (`kokoro` free offline / `gemini` / `elevenlabs`, deferred until after Gate 2) |
+| **7. Background Music** | `None / Off` *(score across clips in CapCut)* · `Subtle clinical ambient bed` (ducked `-14 LUFS`) · `User-supplied track` |
+| **8. Event Animation & Action Sounds (SFX)** | `Visual event animations only` *(silent SFX for CapCut)* · `Visual animations + subtle clinical SFX` · `Minimal motion / no SFX` |
+| **9. Reference Attachments** | User graphics, slides, radiology/histology images, 3D `.glb`/`.gltf`/`.obj` models, clips, clinical notes/guidelines — or open medical repositories (`NIH Open-i`, `Wikimedia`, `BodyParts3D`, `Z-Anatomy`, `NIH 3D`) |
 
 ---
 
@@ -187,13 +187,12 @@ When prompting Antigravity to make a video, you can provide **any subset** of th
 
 ### Clickable Multiple-Choice Cards (All Interactive Steps)
 Every user input prompt across Stages 1, 2, 3, and 6 uses **clickable multiple-choice cards** (`ask_question`) with:
-- **One requirement per tab** (for example, Tab 1: Video Aspect Ratio `16:9` vs `9:16`; Tab 2: Target Duration; Tab 3: Visual Mode — skipping any requirement you already provided).
+- **One requirement per tab** (for example, separate tabs for Duration, Aspect Ratio `16:9`/`9:16`/`1:1`, Resolution, Scene Type, Colour Theme, Voiceover, Background Music, Event Animation/SFX, and Reference Attachments — capturing anything you already stated and asking only for what is missing).
 - **`(Recommended)` always listed first** on every tab.
-- **Custom write-in input always available last** so you can override any setting or enter custom scene edits directly.
+- **Custom write-in input always available last** so you can override any setting, attach custom file paths, or enter exact scene edits directly.
 
-### Gate 1 — Adaptive Idea Suggestions (Stage 2)
-- **Two-Tier Intake & Turn-1 Fast-Track:** Missing Tier-1 essentials (aspect ratio, duration unless audio uploaded, visual mode) are asked via one-requirement-per-tab clickable cards; Tier-2 settings (specialty, brand kit, `30 fps`, sound/subtitles, `postgraduate` level) are auto-inferred. If your opening prompt already specifies the essentials, the skill jumps straight to Gate 1 in Turn 1.
-- **If you did NOT provide a script:** The skill presents **5 compact postgraduate clinical concepts** (with a 1-line Spec Banner, hook, visual plan, and takeaway) and immediately opens a **1-tab clickable card** listing the options with `(Recommended)` first, plus `MORE` / `10` choices and custom write-in last (for blends like `2 + 4` or spec overrides like `2, 9:16, silent`).
+### Gate 1 — Adaptive Clip Concepts (Stage 2)
+- **If you provided an idea/story without a script:** The skill presents **5 compact clinical clip concepts** (with a 1-line Spec Banner, hook, visual & reference plan, and clinical takeaway) and immediately opens a **1-tab clickable card** listing the options with `(Recommended)` first, plus `MORE` / `10` choices and custom write-in last (for blends like `2 + 4` or spec overrides).
 - **If you ALREADY provided a script or audio:** The skill keeps your medical text intact and presents **3–4 distinct visual & pedagogical treatments** (*Mechanism-First Visual Lecture*, *Clinical Case Correlation*, *High-Yield Board Review*, *Anatomical Deep Dive*) with the same 1-tab clickable card. Workspace initialization (`project_init.py`) happens *after* you pick.
 
 ### Gate 2 — Interactive Text + Image Storyboard Preview (Stage 3)

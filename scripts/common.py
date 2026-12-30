@@ -301,10 +301,10 @@ def validate_project_basic(project: dict[str, Any]) -> list[str]:
     mode = video.get("mode")
     if mode not in valid_modes:
         errors.append(f"Invalid video.mode '{mode}'; must be one of {sorted(valid_modes)}")
-    valid_aspects = {"16:9", "9:16"}
+    valid_aspects = {"16:9", "9:16", "1:1"}
     aspect = video.get("aspect_ratio")
     if aspect not in valid_aspects:
-        errors.append(f"Invalid video.aspect_ratio '{aspect}'; must be 16:9 or 9:16")
+        errors.append(f"Invalid video.aspect_ratio '{aspect}'; must be 16:9, 9:16, or 1:1")
     fps = video.get("fps")
     if fps not in {24, 30, 60}:
         errors.append(f"Invalid video.fps '{fps}'; must be 24, 30, or 60")

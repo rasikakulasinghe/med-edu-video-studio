@@ -196,6 +196,7 @@ def main() -> int:
         bscene.render.ffmpeg.codec = "H264"
         bscene.render.ffmpeg.audio_codec = "NONE"
         bscene.render.ffmpeg.constant_rate_factor = "HIGH"
+        bscene.render.ffmpeg.gopsize = max(1, bscene.render.fps)
         bscene.render.filepath = str(out_path)
         bpy.ops.render.render(animation=True)
         if not out_path.exists():

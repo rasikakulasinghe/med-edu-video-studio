@@ -141,6 +141,25 @@ def main() -> int:
     v_streams = [s for s in info.get("streams", []) if s.get("codec_type") == "video"]
     a_streams = [s for s in info.get("streams", []) if s.get("codec_type") == "audio"]
 
+    def _parse_rate_str(raw: str) -> float | None:
+        if not raw:
+            return None
+        if "/" in raw:
+            n, d = raw.split("/", 1)
+            try:
+                den = float(d)
+                return float(n) / den if den > 0 else None
+            except ValueError:
+                return None
+        try:
+            return float(raw)
+        except ValueError:
+            return None
+
+    capcut_issues: list[str] = []
+    v_codec = "none"
+    v_pix = "none"
+    v_sar = "1:1"
     if not v_streams:
         failures.append("No video stream found in output/final.mp4")
     else:
@@ -152,6 +171,29 @@ def main() -> int:
         actual_fps = parse_fps(vs)
         if actual_fps is not None and abs(actual_fps - exp_fps) > 1.0:
             warnings.append(f"FPS drift: final={actual_fps:.2f} vs expected={exp_fps}")
+
+        # CapCut timeline joinability invariants: H.264, yuv420p, SAR 1:1, CFR
+        v_codec = str(vs.get("codec_name") or "").lower()
+        v_pix = str(vs.get("pix_fmt") or "").lower()
+        v_sar = str(vs.get("sample_aspect_ratio") or "1:1")
+        if v_codec != "h264":
+            msg = f"CapCut compatibility: video codec is '{v_codec}', expected 'h264'."
+            failures.append(msg)
+            capcut_issues.append(msg)
+        if v_pix != "yuv420p":
+            msg = f"CapCut compatibility: pixel format is '{v_pix}', expected 'yuv420p'."
+            failures.append(msg)
+            capcut_issues.append(msg)
+        if v_sar not in {"1:1", "0:1", "N/A", ""}:
+            msg = f"CapCut compatibility: non-square SAR '{v_sar}' (expected 1:1 for clean timeline joins)."
+            failures.append(msg)
+            capcut_issues.append(msg)
+        avg_r = _parse_rate_str(str(vs.get("avg_frame_rate") or ""))
+        r_r = _parse_rate_str(str(vs.get("r_frame_rate") or ""))
+        if avg_r is not None and r_r is not None and abs(avg_r - r_r) > 0.5:
+            msg = f"CapCut compatibility: variable frame rate detected (avg={avg_r:.2f} vs r={r_r:.2f}); CFR required."
+            warnings.append(msg)
+            capcut_issues.append(msg)
 
     raw_dur = info.get("format", {}).get("duration", 0.0)
     try:
@@ -174,6 +216,16 @@ def main() -> int:
         if not a_streams:
             failures.append(f"Sound mode is '{sound_mode}' but output/final.mp4 has no audio stream.")
         else:
+            a_st = a_streams[0]
+            a_codec = str(a_st.get("codec_name") or "").lower()
+            a_sr = str(a_st.get("sample_rate") or "")
+            a_ch = int(a_st.get("channels") or 0)
+            if a_codec != "aac":
+                msg = f"CapCut compatibility: audio codec is '{a_codec}', expected 'aac'."
+                failures.append(msg)
+                capcut_issues.append(msg)
+            if a_sr != "48000" or a_ch != 2:
+                warnings.append(f"CapCut audio recommendation: got {a_sr}Hz/{a_ch}ch, prefer 48000Hz stereo AAC.")
             lufs = measure_lufs(ffmpeg, final_mp4)
             target_lufs = float(project["audio"].get("target_lufs", -14.0))
             if lufs is not None and abs(lufs - target_lufs) > 2.0:
@@ -213,8 +265,10 @@ def main() -> int:
     if black_frames > 0:
         warnings.append(f"Detected {black_frames}/{sampled} near-black sampled frame(s); visually verify contact sheet.")
 
+    capcut_summary = "PASS" if not capcut_issues else f"ISSUES ({len(capcut_issues)})"
     print("=== med-edu-video-studio QA Report ===")
     print(f"  File       : {final_mp4}")
+    print(f"  CapCut Join: {capcut_summary} ({v_codec} {v_pix}, SAR {v_sar}, {'silent' if sound_mode == 'silent' else '48kHz stereo AAC'})")
     print(f"  Duration   : {actual_dur:.2f}s (expected {expected_dur:.2f}s)")
     print(f"  Audio      : {sound_mode}" + (f" ({lufs:.1f} LUFS)" if lufs is not None else ""))
     print(f"  Subtitles  : {sub_mode}")

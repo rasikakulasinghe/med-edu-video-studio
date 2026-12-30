@@ -69,13 +69,14 @@ Run `python3 <skill>/scripts/render_orchestrator.py <P> --preview` before `story
 4. On edits: if the user selected an edit choice without details, ask 1 focused follow-up tab (e.g., which global setting to change, or scene edits via write-in). Update only affected scenes in `storyboard.json`, re-run `render_orchestrator.py <P> --preview --scenes S0X` and `storyboard_build.py <P>`, and present the updated Gate 2 card + picker.
 5. On explicit approval: run `python3 <skill>/scripts/storyboard_build.py <P> --approve` to unlock Stage 4. **STOP until approved.**
 
-## 6. Stage 6 Handover Clickable Next-Action Card
+## 6. Stage 6 CapCut-Ready Handover Clickable Next-Action Card
 
-After presenting the Deliverables Table and Honest Disclosures, offer a **1-tab clickable card (`ask_question`)**:
-- Question: `How would you like to proceed with this finished video?`
+After presenting the Deliverables Table (`output/final.mp4`, CapCut-ready `output/subtitles.srt` if enabled, separate `build/voice.wav` stem if narrated, `clinical_facts.md`, `assets_license.md`, `contact_sheet_final.jpg`) and Honest Disclosures, offer a **1-tab clickable card (`ask_question`)**:
+- Question: `How would you like to proceed with this CapCut-ready clip?`
 - Options:
-  - `(Recommended) Done — deliverables look good`
+  - `(Recommended) Done — clip is ready to import into CapCut`
+  - `Create the next clip / section for this video`
   - `Revise specific scene(s) & re-render incrementally`
-  - `Export alternate aspect ratio (9:16 / 16:9)`
+  - `Export alternate aspect ratio or resolution`
   - `Clean intermediate build files (keep final MP4 & assets)`
   - *(built-in custom write-in last)*

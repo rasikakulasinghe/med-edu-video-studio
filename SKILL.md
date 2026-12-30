@@ -1,18 +1,20 @@
 ---
 name: med-edu-video-studio
 description: >-
-  Postgraduate medical educational video studio (30 s shorts to 15+ min lectures, 16:9/9:16).
-  Accepts script, audio, or topic; locks one visual mode (motion_graphic, still_image,
-  broll_clip, or 3d_anatomy via Three.js/Blender); supports silent or -14 LUFS audio and
-  glossary-locked subtitles; enforces idea and storyboard approval gates before rendering MP4.
-  Use for clinical, anatomical, pharmacological, surgical, or health-science teaching videos.
+  Medically accurate video clip & section studio (CapCut-ready MP4 clips/sections, 16:9/9:16/1:1,
+  720p/1080p/4K). Builds modular clinical, anatomical, pharmacological, or surgical clips from user
+  references (graphics, 3D models, slides, scripts, audio) across still image, 3D anatomy
+  (Three.js/Blender), infographic/2D animation, or B-roll; supports silent or -14 LUFS audio and
+  glossary-locked subtitles with idea and storyboard approval gates.
 metadata:
   version: "0.2.0"
 ---
 
 # Medical Education Video Studio (`med-edu-video-studio` v0.2.0)
 
-Pipeline: **Silent Preflight → Two-Tier Intake → Ideas *(Gate 1)* → Init + Storyboard & Clinical Diff *(Gate 2)* → Audio Lock (if TTS) & Resumable Render → Mastering/QA → Handover.**
+**Goal:** Create **medically accurate, CapCut-ready video clips / sections** using the user's clinical references, ready to be joined and edited in **CapCut**.
+
+Pipeline: **Silent Preflight → Capture & Full Intake → Clip Concepts *(Gate 1)* → Init + Storyboard & Clinical Diff *(Gate 2)* → Audio Lock (if TTS) & Resumable Render → Mastering/QA → CapCut-Ready Handover.**
 
 `<skill>` = this skill directory; `<P>` = separate project workspace (`<workdir>/<slug>/`, **never** inside `<skill>`).
 
@@ -27,35 +29,35 @@ If the user invokes the skill with an operation parameter (e.g. `--doctor`, `--u
 | `--status <P>` / `--resume <P>` | Token-efficient project dashboard; resume Gate-2-approved project from checkpoint through QA |
 | `--clean <P> [--all] [--dry-run]` / `--qa <P>` | Clear rebuildable `build/` intermediates (preserves `assets/` & `output/`); run structural + pedagogy + `deliver_qa.py` audit |
 | `--test [--live-engines]` | Run `evals/workflow_smoke_test.py` end-to-end verification |
-| `--brands` / `--glossaries [--specialty S]` / `--presets` | List WCAG-checked Brand Kits, specialty glossaries, visual modes, 3D engines & 8 organ presets |
+| `--brands` / `--glossaries [--specialty S]` / `--presets` | List WCAG-checked Brand Kits, specialty glossaries, visual modes, resolutions, 3D engines & 8 organ presets |
 
 Composable modifiers: `--json` (machine-readable output), `--dry-run` (preview without changes), `--offline` (disable network/cloud APIs via `MED_EDU_OFFLINE=1`).
 
 ## Non-Negotiable Rules
 
-1. **Two Hard Stop Gates — Never Skip:**
-   - **Gate 1 (Stage 2):** Pitch adaptive ideas/treatments and **STOP** until the user selects one or replies `MORE`.
+1. **Always Produce Modular CapCut-Ready Clips / Sections:** Scope every deliverable as a clean video clip or section for CapCut timeline assembly (constant-frame-rate H.264 `yuv420p` MP4 + `faststart`, `48 kHz` audio or clean silent `-an`, optional `.srt` for CapCut captions, and separate `build/voice.wav` stem if narrated). Omit unrequested end-cards or cross-clip music bleed so clips join cleanly in CapCut.
+2. **Two Hard Stop Gates — Never Skip:**
+   - **Gate 1 (Stage 2):** Pitch adaptive clip concepts/treatments and **STOP** until selected or `MORE`.
    - **Gate 2 (Stage 3):** Present compact scene table, Clinical Fact Diff, and `storyboard_viewer.html` (with real preview stills) and **STOP** until explicitly approved. Never run full MP4 render before approval.
-2. **Single Visual Mode per Video:** Lock one mode: `motion_graphic`, `still_image`, `broll_clip`, or `3d_anatomy` (for `3d_anatomy`, combine any of `open_mesh_threejs`, `procedural_threejs`, `blender_bpy`).
-3. **User-First Clinical Accuracy:** User-supplied scripts, dosages, and citations are primary ground truth. Only verify/supplement missing claims (PubMed/OpenAlex/guidelines) and log additions in `<P>/clinical_facts.md`. Never fabricate data or anatomy.
-4. **Honest Reporting:** Report only executed tool results. Disclose CPU fallbacks or simplified visuals transparently.
-5. **Secrets in Env Only:** `GEMINI_API_KEY`, `ELEVENLABS_API_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY`, `RUNWAY_API_KEY`, `KLING_API_KEY` live only in env vars, never in project files or chat.
-6. **Token Hygiene:** Load each reference file at most once per run, only when entering its stage/mode. **Never** read `<P>/storyboard_viewer.html` (contains base64 images), `<P>/build/words.json`, or `<P>/glossary.json` into context — inspect `<P>/storyboard.md`, `skill_ops.py --status <P>`, and `<P>/build/contact_sheet_final.jpg` instead.
+3. **Single Scene Type / Visual Mode per Clip:** Lock one engine mode: `motion_graphic` (infographic / 2D animation), `still_image`, `broll_clip`, or `3d_anatomy` (combine `open_mesh_threejs`, `procedural_threejs`, `blender_bpy`).
+4. **User References & Clinical Accuracy First:** User-attached references (graphics, 3D models, slides, scripts, dosages, guidelines) are primary ground truth. Only verify/supplement missing claims (PubMed/OpenAlex/guidelines) and log additions in `<P>/clinical_facts.md`. Never fabricate data or anatomy.
+5. **Honest Reporting & Secrets in Env Only:** Report only executed results and disclose CPU/simplified fallbacks transparently. API keys (`GEMINI_API_KEY`, `ELEVENLABS_API_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY`, `RUNWAY_API_KEY`, `KLING_API_KEY`) live only in env vars.
+6. **Token Hygiene:** Load each reference file at most once per run, only when entering its stage/mode. **Never** read `<P>/storyboard_viewer.html` (base64 images), `<P>/build/words.json`, or `<P>/glossary.json` into context — inspect `<P>/storyboard.md`, `skill_ops.py --status <P>`, and `<P>/build/contact_sheet_final.jpg`.
 7. **Clickable Multiple-Choice Cards for All User Input:** For **every** user input step (Stage 1 intake, Gate 1 pick, Gate 2 approval/edits, Stage 6 next action, or any choice), use the host's interactive multiple-choice card UI (e.g., `ask_question`):
-   - **One requirement per tab** (e.g., Tab 1: Visual Mode; Tab 2: Video Aspect Ratio `16:9` vs `9:16`; Tab 3: Target Duration — never bundle unrelated parameters into one tab; skip tabs already specified).
+   - **One requirement per tab** (e.g., separate tabs for Duration, Aspect Ratio `16:9`/`9:16`/`1:1`, Resolution, Scene Type, etc.; never bundle unrelated parameters into one tab).
    - **Always list `(Recommended)` first** on every tab.
-   - **Always allow custom write-in input as the last option** (use the UI's built-in write-in field in `ask_question` without adding a duplicate `"Other"` option; in plain-text fallback hosts without cards, append a final custom write-in option).
+   - **Always allow custom write-in input as the last option** (rely on `ask_question`'s built-in bottom write-in field without adding a duplicate `"Other"` option; in plain-text fallback hosts without cards, append a final custom write-in option).
 
 ## On-Demand References (Read Once When Needed)
 
 | Reference | Load When |
 | :--- | :--- |
-| [references/intake_and_ideas.md](./references/intake_and_ideas.md) | Entering Stage 1–2 (two-tier intake, one-requirement-per-tab cards, Gate 1 picker) |
+| [references/intake_and_ideas.md](./references/intake_and_ideas.md) | Entering Stage 1–2 (9-requirement capture-and-ask card templates & Gate 1 picker) |
 | [references/clinical_accuracy_protocol.md](./references/clinical_accuracy_protocol.md) | Drafting/verifying clinical claims or terminology |
 | [references/branding_and_themes.md](./references/branding_and_themes.md) | Creating/customizing a Brand Kit or checking WCAG/safe zones |
-| [references/storyboard_and_review.md](./references/storyboard_and_review.md) | Entering Stage 3 (4-beat arc, density/WPM guardrails, Gate 2 card & picker) |
-| [references/audio_and_subtitles.md](./references/audio_and_subtitles.md) | Configuring audio intake, post-Gate-2 TTS, silent pacing, or subtitles |
-| [references/mode_motion_graphic.md](./references/mode_motion_graphic.md) | Mode is `motion_graphic` |
+| [references/storyboard_and_review.md](./references/storyboard_and_review.md) | Entering Stage 3 (clip arc, density/WPM guardrails, Gate 2 card & picker) |
+| [references/audio_and_subtitles.md](./references/audio_and_subtitles.md) | Configuring audio intake, CapCut stems, post-Gate-2 TTS, silent pacing, or subtitles |
+| [references/mode_motion_graphic.md](./references/mode_motion_graphic.md) | Mode is `motion_graphic` (infographic / 2D animation) |
 | [references/mode_still_image.md](./references/mode_still_image.md) | Mode is `still_image` |
 | [references/mode_broll_clip.md](./references/mode_broll_clip.md) | Mode is `broll_clip` |
 | [references/mode_3d_anatomy.md](./references/mode_3d_anatomy.md) | Mode is `3d_anatomy` |
@@ -63,57 +65,55 @@ Composable modifiers: `--json` (machine-readable output), `--dry-run` (preview w
 
 ## Stage 0 · Silent Preflight
 
-Run `python3 <skill>/scripts/skill_ops.py --doctor --json` silently once per machine. Surface a 1-line warning **only** if a required tool is missing or CPU fallback affects a heavy (>3 min) Blender/3D request.
+Run `python3 <skill>/scripts/skill_ops.py --doctor --json` silently once per machine. Surface a 1-line warning **only** if a required tool is missing or CPU fallback affects a heavy (>3 min) Blender/3D or 4K request.
 
-## Stage 1 · Two-Tier Smart Intake *(Skip to Stage 2 if Complete)*
+## Stage 1 · Capture Provided & Ask Remaining Requirements *(Skip Only if All 9 Given)*
 
-Read `references/intake_and_ideas.md`. Auto-infer Tier-2 defaults (specialty, mode-matched brand kit, `30 fps`, sound/subtitle pairing, 3D engines, `postgraduate` level) and **do not quiz the user on them**.
-- Ask **only missing Tier-1 items** using clickable multiple-choice cards (**one requirement per tab**: e.g., Visual Mode tab, Aspect Ratio `16:9`/`9:16` tab, Duration tab unless audio uploaded), putting `(Recommended)` first and allowing custom write-in overrides last.
-- **Turn-1 Fast-Track:** If the user's opening prompt already provides topic/script/audio + aspect/duration + visual mode, skip Stage 1 tabs and go **directly to Stage 2**.
+Read `references/intake_and_ideas.md`. Parse the user's message and capture every parameter already specified. For **all missing requirements**, ask using clickable multiple-choice cards (**one requirement per tab**, `(Recommended)` first, custom write-in last; split into at most 2 concise batches of ≤5 tabs when >5 requirements are missing):
+1. **Duration** (clip/section length; skip if audio uploaded)
+2. **Aspect Ratio** (`16:9`, `9:16`, `1:1`)
+3. **Resolution** (`1080p`, `4K`, `720p`)
+4. **Scene Type / Visual Mode** (still image, 3D anatomy animation, infographic, 2D animation, clinical B-roll)
+5. **Colour Theme & Style** (clinical dark, academic light, surgical high-contrast, or custom)
+6. **Voiceover** (none/silent for CapCut, user audio, or AI TTS)
+7. **Background Music** (none for CapCut, subtle clinical ambient bed, or custom track)
+8. **Event Animation & Action Sounds (SFX)** (visual event animations only, visual + subtle clinical SFX, or minimal/no SFX)
+9. **Reference Attachments** (user graphics, slides, radiology/histology, 3D `.glb`/`.gltf`/`.obj` models, clips, or guidelines — or open medical repos/built-in presets)
 
-## Stage 2 · Adaptive Ideas *(HARD STOP GATE 1)*
+## Stage 2 · Adaptive Clip Concepts *(HARD STOP GATE 1)*
 
-Lead with a 1-line Spec Banner (`Mode · Format · Duration · Sound · Subtitles · Brand · Level`). Present **5 compact numbered concepts** by default (or **3–4 treatments** if script/audio supplied) in chat, then immediately open a **1-tab clickable card** listing the options with `(Recommended)` first, plus `MORE` / `10` choices and custom write-in last (for blends like `2 + 4` or spec overrides). **STOP and wait.**
+Lead with a 1-line Spec Banner (`Clip/Section · Scene Type (Mode) · Aspect · Res · Duration · Voice/Music/SFX · Theme · Refs`). Present **5 compact numbered clip concepts** (or **3–4 visual treatments** if script/audio supplied) in chat, then immediately open a **1-tab clickable card** with `(Recommended)` first, `MORE` / `10` choices, and custom write-in last. **STOP and wait.**
 
-## Stage 3 · Init, Script/Facts & Storyboard Preview *(HARD STOP GATE 2)*
+## Stage 3 · Init, References & Storyboard Preview *(HARD STOP GATE 2)*
 
 Read `references/storyboard_and_review.md`, `references/audio_and_subtitles.md`, and the single `references/mode_<selected_mode>.md`.
 
-1. **Initialize Workspace (after Gate 1 selection):**
+1. **Initialize Clip Workspace (after Gate 1 selection):**
    ```bash
-   python3 <skill>/scripts/project_init.py <P> --title "<Title>" --mode <mode> \
-     --aspect <16:9|9:16> --fps <30|60> --duration <sec> --sound <sound_mode> \
-     --subtitles <sub_mode> --specialty <specialty> --brand <brand_kit> \
-     [--level postgraduate] [--engines open_mesh_threejs,procedural_threejs]
+   python3 <skill>/scripts/project_init.py <P> --title "<Clip Title>" --mode <mode> \
+     --scene-style "<scene_type>" --aspect <16:9|9:16|1:1> --resolution <720p|1080p|4k> \
+     --fps <30|60> --duration <sec> --sound <sound_mode> --bg-music <none|ambient_bed|custom> \
+     --sfx <none|visual_only|subtle_clinical|custom> --subtitles <sub_mode> \
+     --specialty <specialty> --brand <brand_kit> [--reference-file <path>] [--engines ...]
    ```
-2. **Lock Script, Facts & Draft Timing:** Write `<P>/script.txt` (log supplemental claims in `<P>/clinical_facts.md`), build glossary (`clinical_glossary.py build <P> --specialty <specialty>`), and run `audio_pipeline.py <P>`:
-   - User audio uploaded → `--audio <file>` (locks exact real duration immediately).
-   - Silent OR TTS planned → `--estimate-only` (**defer TTS synthesis until after Gate 2 approval** so medical script edits never waste TTS credits).
-3. **Stage Assets & Plan Scenes:** Fetch/register assets via `asset_fetch.py`, then write `<P>/storyboard.json` following the 4-beat clinical arc and density/pacing targets (`130–165 WPM`, `<= 18` on-screen words, `<= 4` callouts/scene).
-4. **Preview & Present Gate 2 Card:**
-   ```bash
-   python3 <skill>/scripts/render_orchestrator.py <P> --preview
-   python3 <skill>/scripts/storyboard_build.py <P>
-   ```
-   Present the **Gate 2 Review Card** (summary strip with pacing/density check, compact scene table, Clinical Fact Diff separating user vs supplemental claims, `storyboard_viewer.html` copied to artifacts), then immediately open a **1-tab clickable card** with `(Recommended) Approve storyboard & start rendering` first, edit/regenerate choices, and custom write-in last for scene edits (`S02: 6s`, `swap S02 S03`, `brand: ...`).
-5. **Iterate Until Approved:** Apply scene/global edits, regenerate edited previews (`--preview --scenes S0X`), re-run `storyboard_build.py <P>`. On explicit approval, unlock Gate 2 via `storyboard_build.py <P> --approve`. **STOP until approved.**
+2. **Stage User References, Script & Draft Timing:** Register attached graphics/3D models/clips via `asset_fetch.py --source register` (or `--reference-file`), finalize `<P>/script.txt` + `<P>/clinical_facts.md`, build glossary (`clinical_glossary.py build <P>`), and run `audio_pipeline.py <P>` (`--audio <file>` if uploaded, or `--estimate-only` for silent/deferred TTS).
+3. **Plan Clip Scenes & Preview Gate 2:** Write `<P>/storyboard.json` anchored to user references and pacing/density targets (`130–165 WPM`, `<= 18` on-screen words, `<= 4` callouts/scene). Run `render_orchestrator.py <P> --preview` and `storyboard_build.py <P>`. Present the **Gate 2 Review Card** (summary strip, compact scene table, Clinical Fact Diff, `storyboard_viewer.html` copied to artifacts) and immediately open a **1-tab clickable approval card** (`(Recommended) Approve storyboard & start rendering` first, edit/regenerate choices, custom write-in last).
+4. **Iterate Until Approved:** Re-render edited previews (`--preview --scenes S0X`), rebuild storyboard, and unlock Gate 2 via `storyboard_build.py <P> --approve`. **STOP until approved.**
 
 ## Stage 4 · Post-Gate-2 Audio Lock (if TTS) & Resumable Render
 
-Read `references/render_and_qa_gate.md`.
-- If TTS was deferred in Stage 3: run `python3 <skill>/scripts/audio_pipeline.py <P> --tts kokoro|gemini|elevenlabs` and sync scene durations proportionally to measured `voice.wav` if total duration differs by `> 1.5 s`.
-- Render incrementally (skips unchanged `rendered_hash` chunks): `python3 <skill>/scripts/render_orchestrator.py <P> [--scenes S04] [--force]`.
+Read `references/render_and_qa_gate.md`. If TTS was deferred, run `audio_pipeline.py <P> --tts kokoro|gemini|elevenlabs` and sync durations if drift `> 1.5 s`. Render incrementally: `python3 <skill>/scripts/render_orchestrator.py <P> [--scenes S04] [--force]`.
 
 ## Stage 5 · Subtitles, Mastering & QA Gate
 
 ```bash
-python3 <skill>/scripts/subtitle_engine.py <P>   # .srt, .vtt, burned-in .ass
-python3 <skill>/scripts/audio_master.py <P>      # concat, silent / -14 LUFS mix, burn subs -> output/final.mp4
+python3 <skill>/scripts/subtitle_engine.py <P>   # CapCut-compatible .srt, .vtt, burned-in .ass
+python3 <skill>/scripts/audio_master.py <P>      # CFR H.264 MP4 + silent / -14 LUFS mix -> output/final.mp4
 python3 <skill>/scripts/deliver_qa.py <P>        # resolution, sync, -14 ± 2.0 LUFS, WCAG, contact_sheet_final.jpg
 ```
 
-Visually inspect `<P>/build/contact_sheet_final.jpg` and fix any `FAIL` before delivery. Keep progress updates concise (no raw FFmpeg logs unless debugging errors).
+Visually inspect `<P>/build/contact_sheet_final.jpg` and fix any `FAIL` before delivery.
 
-## Stage 6 · Handover & Rapid Iteration
+## Stage 6 · CapCut-Ready Handover & Rapid Iteration
 
-Present a compact **Deliverables Table** (`final.mp4`, `subtitles.{srt,vtt}`, `clinical_facts.md`, `assets_license.md`, `contact_sheet_final.jpg`, `storyboard_viewer.html`, plus specs/LUFS/WCAG status) and **Honest Disclosures**, then offer a **1-tab clickable next-action card** (`(Recommended) Done`, `Revise scene(s)`, `Export alternate aspect`, `Clean build intermediates`, plus custom write-in last).
+Present a compact **Deliverables Table** (`output/final.mp4`, `output/subtitles.srt` for CapCut caption track, `build/voice.wav` stem if narrated, `clinical_facts.md`, `assets_license.md`, `contact_sheet_final.jpg`, specs/LUFS/WCAG) and **Honest Disclosures**, then open a **1-tab clickable next-action card** (`(Recommended) Done — ready for CapCut`, `Create next clip/section`, `Revise scene(s)`, `Clean build intermediates`, plus custom write-in last).

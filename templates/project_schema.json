@@ -42,6 +42,7 @@
         "has_script": { "type": "boolean" },
         "has_audio": { "type": "boolean" },
         "source_audio_files": { "type": "array", "items": { "type": "string" } },
+        "reference_files": { "type": "array", "items": { "type": "string" } },
         "topic": { "type": "string" },
         "target_level": { "type": "string", "default": "postgraduate" }
       }
@@ -54,6 +55,8 @@
           "type": "string",
           "enum": ["motion_graphic", "still_image", "broll_clip", "3d_anatomy"]
         },
+        "scene_style": { "type": "string" },
+        "delivery_format": { "type": "string", "default": "capcut_clip" },
         "engines_3d": {
           "type": "array",
           "items": {
@@ -61,7 +64,8 @@
             "enum": ["open_mesh_threejs", "procedural_threejs", "blender_bpy"]
           }
         },
-        "aspect_ratio": { "type": "string", "enum": ["16:9", "9:16"] },
+        "aspect_ratio": { "type": "string", "enum": ["16:9", "9:16", "1:1"] },
+        "resolution": { "type": "string", "enum": ["720p", "1080p", "4k"], "default": "1080p" },
         "width": { "type": "integer", "minimum": 480 },
         "height": { "type": "integer", "minimum": 480 },
         "fps": { "type": "integer", "enum": [24, 30, 60] },
@@ -76,6 +80,16 @@
         "sound_mode": {
           "type": "string",
           "enum": ["silent", "narration_only", "narration_sfx_music"]
+        },
+        "background_music": {
+          "type": "string",
+          "enum": ["none", "ambient_bed", "custom"],
+          "default": "none"
+        },
+        "event_sfx": {
+          "type": "string",
+          "enum": ["none", "visual_only", "subtle_clinical", "custom"],
+          "default": "none"
         },
         "tts_provider": {
           "type": "string",

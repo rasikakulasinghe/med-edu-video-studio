@@ -24,9 +24,10 @@ Each scene tracks `content_hash` and `rendered_hash` (16-char SHA-256 over visua
 ## 3. Automated QA Gate (`deliver_qa.py`)
 
 Checks and builds `<P>/build/contact_sheet_final.jpg`:
-1. Exact resolution (`1920×1080` or `1080×1920`) and FPS check.
-2. Duration matches `storyboard.json` sum (`±0.75 s`).
-3. Audio matches `sound_mode`: **0 audio streams** when `silent`; **-14 ± 2.0 LUFS** when narrated (2-pass `loudnorm`).
-4. Subtitles `.srt`/`.vtt` (and `captions_burned.ass` when burned-in) exist, non-empty, and glossary-locked.
-5. WCAG contrast `>= 4.5:1` (primary text) and `>= 3.0:1` (accent); dark/black frame detection.
-6. Unresolved `TODO`/`UNVERIFIED`/`TBD` check on `clinical_facts.md` and `assets_license.md`.
+1. **CapCut Timeline Joinability:** H.264 High `yuv420p` video, square pixels (`SAR 1:1`), constant frame rate (`CFR`, 1 s GOP, BT.709, `+faststart`), clean full-frame clip edges (no forced fade-to-black unless `scene.fade_edges: true`), and `48 kHz` stereo AAC-LC audio (or clean `-an` silent track).
+2. Exact resolution (`720p` / `1080p` / `4K` across `16:9`, `9:16`, or `1:1`) and FPS check.
+3. Duration matches `storyboard.json` sum (`±0.75 s`).
+4. Audio matches `sound_mode`: **0 audio streams** when `silent`; **-14 ± 2.0 LUFS** when narrated (2-pass `loudnorm`).
+5. Subtitles `.srt`/`.vtt` (and `captions_burned.ass` when burned-in) exist, non-empty, and glossary-locked.
+6. WCAG contrast `>= 4.5:1` (primary text) and `>= 3.0:1` (accent); dark/black frame detection.
+7. Unresolved `TODO`/`UNVERIFIED`/`TBD` check on `clinical_facts.md` and `assets_license.md`.
