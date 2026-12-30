@@ -9,26 +9,35 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import textwrap
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
 from common import (
     SKILL_ROOT,
+    callout_texts,
     detect_hardware,
+    gate_2_blocked,
     hex_to_rgb,
     load_brand_kit,
     load_json,
     load_project,
-    load_ttf_font,
-    normalize_hex_color,
+    probe_media_duration,
     resolve_safe_subpath,
     save_json,
     save_project,
     scene_content_hash,
     which_any,
 )
+from overlay import build_frame, caption_band_px, draw_text, has_anchored_callouts, line_height, wrap_px
+from storyboard_checks import SCALE_RE, STILL_SPECIALTIES, custom_script, scene_asset, scene_engines, validate_storyboard
+
+# RGB pictures are converted with the BT.709 matrix that the output is tagged with (FFmpeg defaults to BT.601).
+YUV709 = "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p"
+
+
+class EngineMissing(RuntimeError):
+    """The engine this scene needs is not installed on this machine."""
 
 
 def capcut_video_encode_args(fps: int) -> list[str]:
@@ -57,6 +66,17 @@ def _optional_edge_fade(scene: dict[str, Any], dur: float, max_fade: float = 0.3
     return f",fade=t=in:st=0:d={fade_d:.3f},fade=t=out:st={fade_out_st:.3f}:d={fade_d:.3f}"
 
 
+def fade_finished_scene(scene: dict[str, Any], path: Path, ffmpeg: str, fps: int) -> None:
+    """Add the requested fades to a scene that Remotion or Three.js has encoded itself."""
+    dur = probe_media_duration(path) or float(scene["duration_sec"])
+    tmp = path.with_suffix(".fade.mp4")
+    subprocess.run(
+        [ffmpeg, "-y", "-v", "error", "-i", str(path), "-vf", _optional_edge_fade(scene, dur).lstrip(","), *capcut_video_encode_args(fps), "-an", str(tmp)],
+        check=True,
+    )
+    tmp.replace(path)
+
+
 def _quiet_npm_env(has_gpu: bool) -> dict[str, str]:
     env = os.environ.copy()
     env["NPM_CONFIG_LOGLEVEL"] = "error"
@@ -67,6 +87,10 @@ def _quiet_npm_env(has_gpu: bool) -> dict[str, str]:
     return env
 
 
+def frame_count(scene: dict[str, Any], project: dict[str, Any]) -> int:
+    return max(1, int(round(float(scene["duration_sec"]) * int(project["video"]["fps"]))))
+
+
 def render_motion_card_fallback(
     scene: dict[str, Any],
     project: dict[str, Any],
@@ -74,110 +98,70 @@ def render_motion_card_fallback(
     out_mp4: Path,
     ffmpeg: str,
 ) -> None:
-    """High-craft deterministic motion-graphic fallback using Pillow + FFmpeg animation (scales across 720p/1080p/4K/1:1)."""
+    """Plain text card (Pillow + FFmpeg) for a scene whose engine is missing. QA fails it unless it is accepted."""
     from PIL import Image, ImageDraw
 
-    w = int(project["video"]["width"])
-    h = int(project["video"]["height"])
-    fps = int(project["video"]["fps"])
-    dur = float(scene["duration_sec"])
-    frames = max(1, int(round(dur * fps)))
+    w, h = int(project["video"]["width"]), int(project["video"]["height"])
+    fps, dur, frames = int(project["video"]["fps"]), float(scene["duration_sec"]), frame_count(scene, project)
     pal = brand["palette"]
-    aspect = project["video"]["aspect_ratio"]
-    is_vert = aspect == "9:16"
-    is_sq = aspect == "1:1"
+    vertical = h > w
     s = min(w, h) / 1080.0
     px = lambda val: max(1, int(round(val * s)))
+    layout = brand.get("layout", {})
+    margin = px(int(layout.get("safe_margin_9_16_side_px" if vertical else "safe_margin_16_9_px", 72)))
+    top_y = px(int(layout.get("safe_margin_9_16_top_px", 220))) if vertical else margin
+    bottom_pad = px(int(layout.get("safe_margin_9_16_bottom_px", 280))) if vertical else px(72)
+    bottom_pad = max(bottom_pad, caption_band_px(project, brand))
+    rgb = lambda key, alt="text_primary": hex_to_rgb(pal.get(key, pal[alt]))
 
-    base_margin = int(brand.get("layout", {}).get("safe_margin_9_16_side_px" if is_vert else "safe_margin_16_9_px", 72))
-    margin = px(base_margin)
-    top_y = px(int(brand.get("layout", {}).get("safe_margin_9_16_top_px", 220))) if is_vert else margin
-
-    f_chapter = load_ttf_font(px(22 if (is_vert or is_sq) else 24), bold=True)
-    f_title = load_ttf_font(px(42 if (is_vert or is_sq) else 50), bold=True)
-    f_body = load_ttf_font(px(26 if (is_vert or is_sq) else 30))
-    f_label = load_ttf_font(px(19 if (is_vert or is_sq) else 22), bold=True)
-    f_callout = load_ttf_font(px(24 if (is_vert or is_sq) else 28), bold=True)
-    f_footer = load_ttf_font(px(19 if (is_vert or is_sq) else 22))
+    img = Image.new("RGB", (w, h), rgb("background"))
+    draw = ImageDraw.Draw(img)
+    panel = [margin, top_y, w - margin, h - bottom_pad]
+    draw.rounded_rectangle(panel, radius=px(24), fill=rgb("surface"), outline=rgb("grid_line", "surface"), width=px(3))
+    draw.rectangle([panel[0], panel[1], panel[2], panel[1] + px(10)], fill=rgb("accent_primary"))
+    x, inner = panel[0] + px(44), panel[2] - panel[0] - px(88)
+    y = panel[1] + px(34)
+    chapter = scene.get("chapter") or project["clinical"]["specialty"].replace("_", " ")
+    draw_text(draw, (x, y), str(chapter).upper(), rgb("accent_primary"), px(24), True)
+    y += line_height(px(24)) + px(8)
+    title_size = px(44)
+    for line in wrap_px(scene["title"], inner, title_size, True, max_lines=3):
+        draw_text(draw, (x, y), line, rgb("text_primary"), title_size, True)
+        y += line_height(title_size)
+    y += px(12)
+    foot = [t for t in (
+        f"Source: {scene['citation_tag']}" if scene.get("citation_tag") and project["clinical"].get("show_on_screen_citations") else "",
+        "For medical education only" if project["clinical"].get("show_medical_disclaimer", True) else "",
+    ) if t]
+    foot_top = panel[3] - px(20) - len(foot) * line_height(px(22))
+    for line in wrap_px(scene.get("on_screen_text") or scene.get("clinical_teaching_point") or "", inner, px(28), max_lines=5):
+        draw_text(draw, (x, y), line, rgb("text_secondary"), px(28))
+        y += line_height(px(28))
+    y += px(20)
+    series = pal.get("data_series") or [pal["accent_primary"]]
+    for idx, item in enumerate(callout_texts(scene)):
+        lines = wrap_px(item, inner - px(50), px(26), True, max_lines=2)
+        bh = len(lines) * line_height(px(26)) + px(20)
+        if y + bh > foot_top - px(10):
+            print(f"  [WARN] {scene['scene_id']}: the text card has no room for every callout.")
+            break
+        accent = hex_to_rgb(series[idx % len(series)])
+        draw.rounded_rectangle([x, y, x + inner, y + bh], radius=px(10), fill=rgb("surface_alt", "surface"), outline=accent, width=px(2))
+        draw.rectangle([x, y + px(8), x + px(8), y + bh - px(8)], fill=accent)
+        for i, line in enumerate(lines):
+            draw_text(draw, (x + px(26), y + px(10) + i * line_height(px(26))), line, rgb("text_primary"), px(26), True)
+        y += bh + px(12)
+    for i, text in enumerate(foot):
+        line = wrap_px(text, inner, px(22), max_lines=1)[0]
+        draw_text(draw, (x, foot_top + i * line_height(px(22))), line, rgb("accent_secondary", "accent_primary") if i == 0 and len(foot) > 1 else rgb("text_secondary"), px(22))
 
     base_png = out_mp4.with_suffix(".card.png")
-    img = Image.new("RGB", (w, h), hex_to_rgb(pal["background"]))
-    draw = ImageDraw.Draw(img)
-
-    grid_rgb = hex_to_rgb(pal.get("grid_line", "#1E293B"))
-    grid_step = max(32, px(64))
-    for gx in range(0, w, grid_step):
-        draw.line([(gx, 0), (gx, h)], fill=grid_rgb, width=1)
-    for gy in range(0, h, grid_step):
-        draw.line([(0, gy), (w, gy)], fill=grid_rgb, width=1)
-
-    bottom_pad = px(int(brand.get("layout", {}).get("safe_margin_9_16_bottom_px", 280))) if is_vert else px(110)
-    panel = [margin, top_y, w - margin, h - bottom_pad]
-    draw.rounded_rectangle(panel, radius=px(24), fill=hex_to_rgb(pal["surface"]), outline=grid_rgb, width=max(2, px(3)))
-    draw.rectangle([panel[0], panel[1], panel[2], panel[1] + px(10)], fill=hex_to_rgb(pal["accent_primary"]))
-
-    pad_in = px(44)
-    chapter = scene.get("chapter") or project["clinical"]["specialty"].replace("_", " ").upper()
-    draw.text((panel[0] + pad_in, panel[1] + px(34)), f"{chapter.upper()}  ·  {scene['scene_id']}", fill=hex_to_rgb(pal["accent_primary"]), font=f_chapter)
-
-    y_cur = panel[1] + px(76)
-    title_wrap = 28 if is_vert else (32 if is_sq else 46)
-    for tline in textwrap.wrap(scene["title"], width=title_wrap)[:2]:
-        draw.text((panel[0] + pad_in, y_cur), tline, fill=hex_to_rgb(pal["text_primary"]), font=f_title)
-        y_cur += px(54 if (is_vert or is_sq) else 62)
-
-    y_cur += px(14)
-    body_text = scene.get("on_screen_text") or scene.get("clinical_teaching_point") or scene.get("visual_directive", "")
-    wrap_w = 38 if is_vert else (46 if is_sq else 74)
-    for line in textwrap.wrap(body_text, width=wrap_w)[:4]:
-        draw.text((panel[0] + pad_in, y_cur), line, fill=hex_to_rgb(pal.get("text_secondary", pal["text_primary"])), font=f_body)
-        y_cur += px(36 if (is_vert or is_sq) else 40)
-
-    callouts = scene.get("callouts", [])
-    if callouts:
-        y_cur += px(22)
-        draw.text((panel[0] + pad_in, y_cur), "KEY CLINICAL LANDMARKS & PARAMETERS", fill=hex_to_rgb(pal["accent_secondary"]), font=f_label)
-        y_cur += px(36)
-        series = pal.get("data_series", [pal["accent_primary"]])
-        for idx, item in enumerate(callouts[:5]):
-            if y_cur + px(62) > panel[3] - px(70):
-                break
-            accent = series[idx % len(series)]
-            box = [panel[0] + pad_in, y_cur, panel[2] - pad_in, y_cur + px(56)]
-            draw.rounded_rectangle(box, radius=px(10), fill=hex_to_rgb(pal.get("surface_alt", pal["surface"])), outline=hex_to_rgb(accent), width=max(1, px(2)))
-            draw.rectangle([box[0], box[1], box[0] + px(10), box[3]], fill=hex_to_rgb(accent))
-            draw.text((box[0] + px(24), box[1] + px(13)), item[:72], fill=hex_to_rgb(pal["text_primary"]), font=f_callout)
-            y_cur += px(68)
-
-    inst = brand.get("institution_name", "Postgraduate Medical Education")
-    draw.text((panel[0] + pad_in, panel[3] - px(48)), inst, fill=hex_to_rgb(pal.get("text_secondary", pal["text_primary"])), font=f_footer)
-    if scene.get("citation_tag") and project["clinical"].get("show_on_screen_citations"):
-        cit = f"Ref: {scene['citation_tag']}"
-        draw.text((max(panel[0] + pad_in, panel[2] - px(400)), panel[3] - px(48)), cit[:40], fill=hex_to_rgb(pal["accent_secondary"]), font=f_footer)
-
     img.save(base_png)
     try:
-        fade_expr = _optional_edge_fade(scene, dur, max_fade=0.35)
-        vf = (
-            f"zoompan=z='1+0.04*min(1,on/{max(1, frames)})':d={frames}:"
-            f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={w}x{h}:fps={fps},"
-            f"setsar=1{fade_expr},format=yuv420p"
-        )
         subprocess.run(
             [
-                ffmpeg,
-                "-y",
-                "-v",
-                "error",
-                "-i",
-                str(base_png),
-                "-t",
-                f"{dur:.3f}",
-                "-vf",
-                vf,
-                *capcut_video_encode_args(fps),
-                "-an",
-                str(out_mp4),
+                ffmpeg, "-y", "-v", "error", "-loop", "1", "-framerate", str(fps), "-i", str(base_png), "-frames:v", str(frames),
+                "-vf", f"setsar=1{_optional_edge_fade(scene, dur)},{YUV709}", *capcut_video_encode_args(fps), "-an", str(out_mp4),
             ],
             check=True,
         )
@@ -185,57 +169,153 @@ def render_motion_card_fallback(
         base_png.unlink(missing_ok=True)
 
 
+def _compose(
+    scene: dict[str, Any],
+    project: dict[str, Any],
+    brand: dict[str, Any],
+    out_path: Path,
+    ffmpeg: str,
+    media_input: list[str],
+    media_filter: str,
+    media_size: tuple[int, int] | None,
+    still: bool,
+) -> None:
+    """Place a picture or clip inside the shared title / label / source frame. One path for previews and final video."""
+    fps, frames = int(project["video"]["fps"]), frame_count(scene, project)
+    dur = float(scene["duration_sec"])
+    tmp = out_path.parent / f".{out_path.stem}.{os.getpid()}"
+    base, marks = Path(f"{tmp}.base.png"), Path(f"{tmp}.marks.png")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        mx, my, mw, mh = media_region(scene, project, brand, base, marks, media_size)
+        use_marks = marks.exists() and has_anchored_callouts(scene)
+        inputs = ["-loop", "1", "-framerate", str(fps), "-i", str(base), *media_input]
+        graph = f"[1:v]{media_filter.format(w=mw, h=mh)}[m];[0:v][m]overlay=x={mx}+({mw}-w)/2:y={my}+({mh}-h)/2:eof_action=repeat:format=gbrp"
+        if use_marks:
+            inputs += ["-loop", "1", "-framerate", str(fps), "-i", str(marks)]
+            graph += "[a];[a][2:v]overlay=format=gbrp"
+        if still:
+            scale = "scale='min(1280,iw)':'-2'" if int(project["video"]["width"]) >= int(project["video"]["height"]) else "scale='min(720,iw)':'-2'"
+            args = ["-filter_complex", f"{graph},{scale},format=rgb24[o]", "-map", "[o]", "-frames:v", "1"]
+        else:
+            args = [
+                "-filter_complex", f"{graph},setsar=1{_optional_edge_fade(scene, dur)},{YUV709}[o]", "-map", "[o]",
+                "-frames:v", str(frames), *capcut_video_encode_args(fps), "-an",
+            ]
+        subprocess.run([ffmpeg, "-y", "-v", "error", *inputs, *args, str(out_path)], check=True)
+    finally:
+        base.unlink(missing_ok=True)
+        marks.unlink(missing_ok=True)
+
+
+def media_region(
+    scene: dict[str, Any], project: dict[str, Any], brand: dict[str, Any], base: Path, marks: Path | None,
+    media_size: tuple[int, int] | None = None,
+) -> tuple[int, int, int, int]:
+    """Draw the frame and return where the picture goes. With "frame": false the picture fills the video."""
+    if scene.get("frame") is False:
+        from PIL import Image
+
+        w, h = int(project["video"]["width"]), int(project["video"]["height"])
+        Image.new("RGB", (w, h), hex_to_rgb(brand["palette"]["background"])).save(base)
+        return (0, 0, w, h)
+    return build_frame(scene, project, brand, base, marks, media_size).media
+
+
+def _load_picture(path: Path) -> Any:
+    """Open an image upright and in 8-bit RGB; 16-bit scans are scaled to their own range instead of clipping."""
+    from PIL import Image, ImageOps
+
+    with Image.open(path) as raw:
+        im = ImageOps.exif_transpose(raw)
+        if im.mode.startswith("I") or im.mode == "F":
+            im = im.convert("F")
+            lo, hi = im.getextrema()
+            im = im.point(lambda v: (v - lo) * (255.0 / max(1e-6, hi - lo)))
+            return im.convert("L").convert("RGB")
+        if im.mode in {"RGBA", "LA", "P"}:
+            im = im.convert("RGBA")
+            flat = Image.new("RGB", im.size, (255, 255, 255))
+            flat.paste(im, mask=im.split()[3])
+            return flat
+        return im.convert("RGB")
+
+
+def still_motion(scene: dict[str, Any], project: dict[str, Any]) -> str:
+    """'static', 'gentle' (ends exactly at the full picture) or 'focus' (the author asked to zoom in on a point)."""
+    if has_anchored_callouts(scene) or scene.get("motion") == "static":
+        return "static"
+    if scene.get("focus"):
+        return "focus"
+    if scene.get("motion") == "gentle_zoom":
+        return "gentle"
+    return "static" if project["clinical"].get("specialty") in STILL_SPECIALTIES else "gentle"
+
+
 def render_still_image_scene(
     scene: dict[str, Any],
     project: dict[str, Any],
     brand: dict[str, Any],
     project_dir: Path,
-    out_mp4: Path,
+    out_path: Path,
     ffmpeg: str,
+    still: bool = False,
 ) -> None:
-    asset_rel = scene.get("asset_path")
-    src = None
-    if asset_rel:
-        cand = Path(asset_rel)
-        src = cand if cand.is_absolute() else (project_dir / asset_rel)
+    """Show the whole image. Nothing is ever cropped, unless the author sets a focus point to zoom in on."""
+    src = scene_asset(scene, project_dir)
     if src is None or not src.is_file():
-        print(f"  [FALLBACK] {scene['scene_id']}: still image asset missing ({asset_rel}); rendering branded card fallback.")
-        render_motion_card_fallback(scene, project, brand, out_mp4, ffmpeg)
-        return
+        raise FileNotFoundError(f"image not found: {scene.get('asset_path')}")
+    from PIL import Image
 
-    w = int(project["video"]["width"])
-    h = int(project["video"]["height"])
-    fps = int(project["video"]["fps"])
-    dur = float(scene["duration_sec"])
-    frames = max(1, int(round(dur * fps)))
-    fade_expr = _optional_edge_fade(scene, dur, max_fade=0.35)
-    safe_bg = normalize_hex_color(str(brand["palette"].get("background", "#0B1220")), "#0B1220")
+    picture = _load_picture(src)
+    media_png = out_path.parent / f".{out_path.stem}.{os.getpid()}.media.png"
+    probe = out_path.parent / f".{out_path.stem}.{os.getpid()}.probe.png"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        _, _, mw, mh = media_region(scene, project, brand, probe, None)
+        k = min(mw / picture.width, mh / picture.height)
+        fw, fh = max(2, int(picture.width * k) // 2 * 2), max(2, int(picture.height * k) // 2 * 2)
+        motion = "static" if still else still_motion(scene, project)
+        frames, fps = frame_count(scene, project), int(project["video"]["fps"])
+        if motion == "static":
+            picture.resize((fw, fh), Image.LANCZOS).save(media_png)
+            media_input, media_filter = ["-i", str(media_png)], "null"
+        else:
+            over = 2 if max(fw, fh) <= 2000 else 1  # zoompan moves in whole pixels; oversampling hides the steps
+            step = max(1, frames - 1)
+            if motion == "gentle":
+                begin = 0.94
+                canvas = Image.new("RGB", (round(fw / begin) * over, round(fh / begin) * over), hex_to_rgb(brand["palette"]["background"]))
+                big = picture.resize((fw * over, fh * over), Image.LANCZOS)
+                canvas.paste(big, ((canvas.width - big.width) // 2, (canvas.height - big.height) // 2))
+                end, x, y = 1 / begin, "iw/2-iw/zoom/2", "ih/2-ih/zoom/2"
+            else:
+                canvas = picture.resize((fw * over, fh * over), Image.LANCZOS)
+                end = float(scene.get("focus_zoom") or 1.4)
+                cx, cy = scene["focus"]
+                x, y = f"clip({cx}*iw-iw/zoom/2,0,iw-iw/zoom)", f"clip({cy}*ih-ih/zoom/2,0,ih-ih/zoom)"
+            canvas.save(media_png)
+            media_input = ["-i", str(media_png)]
+            media_filter = f"zoompan=z='1+{end - 1:.6f}*min(1,on/{step})':x='{x}':y='{y}':d={frames}:s={fw}x{fh}:fps={fps}"
+        _compose(scene, project, brand, out_path, ffmpeg, media_input, media_filter, picture.size, still)
+    finally:
+        media_png.unlink(missing_ok=True)
+        probe.unlink(missing_ok=True)
 
-    vf = (
-        f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
-        f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color={safe_bg},"
-        f"zoompan=z='1+0.08*min(1,on/{max(1, frames)})':d={frames}:"
-        f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={w}x{h}:fps={fps},"
-        f"setsar=1{fade_expr},format=yuv420p"
+
+def _video_size(path: Path) -> tuple[int, int] | None:
+    ffprobe = which_any("ffprobe", "ffprobe.exe")
+    if not ffprobe:
+        return None
+    res = subprocess.run(
+        [ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x", str(path)],
+        capture_output=True, text=True,
     )
-    subprocess.run(
-        [
-            ffmpeg,
-            "-y",
-            "-v",
-            "error",
-            "-i",
-            str(src),
-            "-t",
-            f"{dur:.3f}",
-            "-vf",
-            vf,
-            *capcut_video_encode_args(fps),
-            "-an",
-            str(out_mp4),
-        ],
-        check=True,
-    )
+    try:
+        w, h = res.stdout.strip().split("x")[:2]
+        return int(w), int(h)
+    except ValueError:
+        return None
 
 
 def render_broll_scene(
@@ -243,48 +323,29 @@ def render_broll_scene(
     project: dict[str, Any],
     brand: dict[str, Any],
     project_dir: Path,
-    out_mp4: Path,
+    out_path: Path,
     ffmpeg: str,
+    still: bool = False,
 ) -> None:
-    asset_rel = scene.get("asset_path")
-    src = None
-    if asset_rel:
-        cand = Path(asset_rel)
-        src = cand if cand.is_absolute() else (project_dir / asset_rel)
+    """Show the whole clip inside the frame. A clip shorter than its scene holds its last frame, unless loop_clip is set."""
+    src = scene_asset(scene, project_dir)
     if src is None or not src.is_file():
-        print(f"  [FALLBACK] {scene['scene_id']}: B-roll clip asset missing ({asset_rel}); rendering branded card fallback.")
-        render_motion_card_fallback(scene, project, brand, out_mp4, ffmpeg)
-        return
-
-    w = int(project["video"]["width"])
-    h = int(project["video"]["height"])
-    fps = int(project["video"]["fps"])
-    dur = float(scene["duration_sec"])
-    fade_expr = _optional_edge_fade(scene, dur, max_fade=0.3)
-    vf = (
-        f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps={fps}"
-        f"{fade_expr},format=yuv420p"
-    )
-    subprocess.run(
-        [
-            ffmpeg,
-            "-y",
-            "-v",
-            "error",
-            "-stream_loop",
-            "-1",
-            "-i",
-            str(src),
-            "-t",
-            f"{dur:.3f}",
-            "-vf",
-            vf,
-            *capcut_video_encode_args(fps),
-            "-an",
-            str(out_mp4),
-        ],
-        check=True,
-    )
+        raise FileNotFoundError(f"clip not found: {scene.get('asset_path')}")
+    fps, dur = int(project["video"]["fps"]), float(scene["duration_sec"])
+    if scene.get("fit") == "cover":
+        fit = "scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"
+    else:
+        fit = "scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2"
+    media_filter = f"{fit},setsar=1,fps={fps},format=gbrp"
+    if still:
+        length = probe_media_duration(src) or 0.0
+        media_input = ["-ss", f"{min(length, dur) * 0.25:.2f}", "-i", str(src)]
+    elif scene.get("loop_clip"):
+        media_input = ["-stream_loop", "-1", "-i", str(src)]
+    else:
+        media_input = ["-i", str(src)]
+        media_filter += f",tpad=stop_mode=clone:stop_duration={dur:.3f}"
+    _compose(scene, project, brand, out_path, ffmpeg, media_input, media_filter, _video_size(src), still)
 
 
 def build_remotion_scene_props(
@@ -300,7 +361,14 @@ def build_remotion_scene_props(
         "title": scene["title"],
         "chapter": scene.get("chapter") or project["clinical"]["specialty"].replace("_", " ").upper(),
         "onScreenText": scene.get("on_screen_text") or scene.get("clinical_teaching_point") or "",
-        "callouts": scene.get("callouts", []),
+        "callouts": callout_texts(scene),
+        "graphic": scene.get("graphic"),
+        "disclaimer": "For medical education only" if project["clinical"].get("show_medical_disclaimer", True) else "",
+        "captionBand": caption_band_px(project, brand),
+        "secondaryText": pal.get("text_secondary", pal["text_primary"]),
+        "alertColor": pal.get("clinical_alert", "#F87171"),
+        "positiveColor": pal.get("clinical_positive", "#34D399"),
+        "series": pal.get("data_series") or [pal["accent_primary"], pal["accent_secondary"]],
         "citationTag": scene.get("citation_tag", "") if show_cit else "",
         "accentColor": pal["accent_primary"],
         "secondaryAccent": pal["accent_secondary"],
@@ -343,7 +411,12 @@ def build_remotion_bundle(remotion_dir: Path, env: dict[str, str]) -> Path | Non
     return None
 
 
-def try_remotion_scene(
+def _tail(text: str, lines: int = 6) -> str:
+    out = " | ".join([ln.strip()[:900] for ln in (text or "").strip().splitlines() if ln.strip()][-lines:])
+    return out if len(out) <= 1000 else "..." + out[-1000:]
+
+
+def render_remotion_scene(
     scene: dict[str, Any],
     project: dict[str, Any],
     brand: dict[str, Any],
@@ -352,170 +425,170 @@ def try_remotion_scene(
     has_gpu: bool,
     still_only: bool = False,
     bundle_dir: Path | None = None,
-) -> bool:
+) -> None:
     remotion_dir = SKILL_ROOT / "engine" / "remotion-template"
     npx = which_any("npx", "npx.cmd")
     if not npx or not (remotion_dir / "node_modules" / "@remotion").exists():
-        return False
-    env = _quiet_npm_env(has_gpu)
-
+        raise EngineMissing("Remotion is not installed (run skill_ops.py --install)")
+    props_file = project_dir / "build" / f".remotion_props_{scene['scene_id']}.json"
+    save_json(props_file, build_remotion_scene_props(scene, project, brand))
     entry = str(bundle_dir) if bundle_dir is not None else "src/index.ts"
     comp_id = _remotion_comp_id(project["video"]["aspect_ratio"])
-    props_file = project_dir / "build" / f".remotion_props_{scene['scene_id']}.json"
-    props_file.parent.mkdir(parents=True, exist_ok=True)
-    props = build_remotion_scene_props(scene, project, brand)
-    save_json(props_file, props)
-
+    kind = ["still"] if still_only else ["render"]
+    cmd = [npx, "--quiet", "remotion", *kind, entry, comp_id, str(out_path), "--props", str(props_file), "--log", "error"]
+    if still_only:
+        # Late enough that every animated label and curve has arrived.
+        cmd += ["--frame", str(max(0, int(frame_count(scene, project) * 0.92) - 1))]
+    else:
+        # Remotion's defaults give full-range colour (yuvj420p), which editors show wrongly and QA refuses.
+        cmd += ["--color-space", "bt709", "--pixel-format", "yuv420p", "--jpeg-quality", "97", "--crf", "17", "--muted",
+                "--gop", str(int(project["video"]["fps"]))]
+    out_path.unlink(missing_ok=True)
     try:
-        if still_only:
-            fps = int(project["video"]["fps"])
-            mid_frame = max(0, int(round(float(scene["duration_sec"]) * fps * 0.45)))
-            cmd = [
-                npx, "--quiet", "remotion", "still", entry, comp_id, str(out_path),
-                "--props", str(props_file), "--frame", str(mid_frame), "--log", "error",
-            ]
-        else:
-            cmd = [
-                npx, "--quiet", "remotion", "render", entry, comp_id, str(out_path),
-                "--props", str(props_file), "--log", "error",
-            ]
-        res = subprocess.run(cmd, cwd=str(remotion_dir), env=env, stdout=subprocess.DEVNULL)
-        return res.returncode == 0 and out_path.exists()
+        res = subprocess.run(cmd, cwd=str(remotion_dir), env=_quiet_npm_env(has_gpu), capture_output=True, text=True)
     finally:
         props_file.unlink(missing_ok=True)
+    if res.returncode != 0 or not out_path.exists():
+        raise RuntimeError(f"Remotion is installed but failed: {_tail(res.stderr or res.stdout)}")
 
 
-def _scene_uses_threejs(scene: dict[str, Any], project: dict[str, Any]) -> bool:
-    engines = [scene["engine_override"]] if scene.get("engine_override") else project["video"].get("engines_3d", [])
-    blender_bin = which_any("blender", "blender.exe")
-    if "blender_bpy" in engines and blender_bin:
-        return False
-    return any(e in engines for e in ("open_mesh_threejs", "procedural_threejs"))
+def pick_3d_engine(scene: dict[str, Any], project: dict[str, Any]) -> str:
+    """Name the engine that will draw this scene, or raise EngineMissing."""
+    engines = scene_engines(scene, project) or ["open_mesh_threejs"]
+    three_dir = SKILL_ROOT / "engine" / "threejs-anatomy"
+    three_ready = bool(which_any("node", "node.exe")) and (three_dir / "node_modules").exists()
+    wants_three = any(e != "blender_bpy" for e in engines)
+    # Blender has no built-in organs, so a preset scene always goes to Three.js when that is allowed.
+    blender_can = bool(scene.get("asset_path") or scene.get("custom_scene_script"))
+    if "blender_bpy" in engines and which_any("blender", "blender.exe") and (blender_can or not wants_three):
+        return "blender"
+    if wants_three and three_ready:
+        return "threejs"
+    if wants_three:
+        raise EngineMissing("the 3D engine is not installed (run skill_ops.py --install)")
+    raise EngineMissing("Blender is not installed")
 
 
-def try_threejs_batch(
-    jobs: list[dict[str, Any]],
-    project_dir: Path,
-) -> bool:
-    """Render multiple Three.js scenes in ONE browser + HTTP server session."""
-    if not jobs:
-        return False
-    three_script = SKILL_ROOT / "engine" / "threejs-anatomy" / "render_3d.mjs"
+def _has_gpu_env(has_gpu: bool) -> dict[str, str]:
+    env = os.environ.copy()
+    if has_gpu:
+        env.setdefault("MED_EDU_GL", "gpu")
+    return env
+
+
+_METRES = {"nm": 1e-9, "um": 1e-6, "mm": 1e-3, "cm": 1e-2, "m": 1.0}
+
+
+def threejs_job(
+    scene: dict[str, Any], project: dict[str, Any], brand: dict[str, Any], project_dir: Path, out_path: Path, still: bool
+) -> dict[str, Any]:
+    """Lay out the title, labels and source for a 3D scene; the engine fills the picture area and draws the pointers."""
+    job: dict[str, Any] = {"scene_id": scene["scene_id"], "out_path": str(out_path), "still": still}
+    if scene.get("frame") is not False:
+        png = project_dir / "build" / f".frame_{scene['scene_id']}_{os.getpid()}.png"
+        preset_only = scene_asset(scene, project_dir) is None and custom_script(scene, project_dir, "mjs") is None
+        layout = build_frame(scene, project, brand, png, schematic=preset_only)
+        x, y, w, h = layout.media
+        job.update(frame_png=str(png), media={"x": x, "y": y, "w": w, "h": h}, boxes=layout.boxes)
+    match = SCALE_RE.match(str(scene.get("scale_bar") or ""))
+    if match:
+        unit = match.group(2).replace("µ", "u").replace("μ", "u")
+        value = float(match.group(1)) * _METRES[unit] / _METRES[scene["model_units"]]
+        job["scale_bar"] = {"text": str(scene["scale_bar"]).strip(), "value": value}
+    return job
+
+
+def render_threejs_batch(jobs: list[dict[str, Any]], project_dir: Path, has_gpu: bool) -> None:
+    """Render several scenes in one browser session, or two sessions side by side when the machine has room."""
     node_bin = which_any("node", "node.exe")
-    if not (node_bin and three_script.exists() and (SKILL_ROOT / "engine" / "threejs-anatomy" / "node_modules").exists()):
-        return False
-    manifest_path = project_dir / "build" / f".threejs_batch_{os.getpid()}.json"
-    save_json(manifest_path, {"jobs": jobs})
+    script = SKILL_ROOT / "engine" / "threejs-anatomy" / "render_3d.mjs"
+    full = [j for j in jobs if not j.get("still")]
+    lanes = 2 if len(full) >= 2 and (os.cpu_count() or 2) >= 4 else 1
+    groups = [g for g in (jobs[i::lanes] for i in range(lanes)) if g]
+    procs = []
+    manifests = []
     try:
-        res = subprocess.run([node_bin, str(three_script), "--project", str(project_dir), "--batch", str(manifest_path)])
-        return res.returncode == 0 and all(Path(j["out_path"]).exists() for j in jobs)
+        for i, group in enumerate(groups):
+            manifest = project_dir / "build" / f".threejs_batch_{os.getpid()}_{i}.json"
+            save_json(manifest, {"jobs": group})
+            manifests.append(manifest)
+            procs.append(subprocess.Popen(
+                [str(node_bin), str(script), "--project", str(project_dir), "--batch", str(manifest)],
+                stderr=subprocess.PIPE, text=True, env=_has_gpu_env(has_gpu),
+            ))
+        errs = [p.communicate()[1] for p in procs]
+        for p, err in zip(procs, errs):
+            if p.returncode != 0:
+                raise RuntimeError(_tail(err) or f"the 3D engine stopped with code {p.returncode}")
     finally:
-        manifest_path.unlink(missing_ok=True)
+        for p in procs:
+            if p.poll() is None:
+                p.kill()
+        for m in manifests:
+            m.unlink(missing_ok=True)
+        for j in jobs:
+            if j.get("frame_png"):
+                Path(j["frame_png"]).unlink(missing_ok=True)
 
 
-def try_3d_scene(
-    scene: dict[str, Any],
-    project: dict[str, Any],
-    project_dir: Path,
-    out_path: Path,
-    still_only: bool = False,
-) -> bool:
-    engines = [scene["engine_override"]] if scene.get("engine_override") else project["video"].get("engines_3d", [])
-    blender_bin = which_any("blender", "blender.exe")
-    if "blender_bpy" in engines and blender_bin:
-        blender_script = SKILL_ROOT / "engine" / "blender-anatomy" / "render_anatomy.py"
-        if blender_script.exists():
-            cmd = [
-                blender_bin, "-b", "-P", str(blender_script), "--",
-                "--project", str(project_dir), "--scene", scene["scene_id"], "--out", str(out_path),
-            ]
-            if still_only:
-                cmd.append("--still")
-            res = subprocess.run(cmd)
-            if res.returncode == 0 and out_path.exists():
-                return True
-    if any(e in engines for e in ("open_mesh_threejs", "procedural_threejs")):
-        three_script = SKILL_ROOT / "engine" / "threejs-anatomy" / "render_3d.mjs"
-        node_bin = which_any("node", "node.exe")
-        if node_bin and three_script.exists() and (SKILL_ROOT / "engine" / "threejs-anatomy" / "node_modules").exists():
-            cmd = [
-                node_bin, str(three_script),
-                "--project", str(project_dir), "--scene", scene["scene_id"], "--out", str(out_path),
-            ]
-            if still_only:
-                cmd.append("--still")
-            res = subprocess.run(cmd)
-            if res.returncode == 0 and out_path.exists():
-                return True
-    return False
-
-
-def render_broll_preview_still(
-    scene: dict[str, Any],
-    project: dict[str, Any],
-    project_dir: Path,
-    out_png: Path,
-    ffmpeg: str,
-) -> bool:
-    """Extract a mid-clip aspect-normalized keyframe PNG from a B-roll video asset."""
-    asset_rel = scene.get("asset_path")
-    if not asset_rel:
-        return False
-    src = Path(asset_rel)
-    if not src.is_absolute():
-        src = project_dir / asset_rel
-    if not src.is_file():
-        return False
-    aspect = project["video"]["aspect_ratio"]
-    pw, ph = (540, 960) if aspect == "9:16" else ((720, 720) if aspect == "1:1" else (960, 540))
-    seek_sec = min(1.0, max(0.0, float(scene["duration_sec"]) * 0.25))
-    out_png.parent.mkdir(parents=True, exist_ok=True)
-    res = subprocess.run(
-        [
-            ffmpeg, "-y", "-v", "error", "-ss", f"{seek_sec:.2f}", "-i", str(src),
-            "-vframes", "1", "-vf", f"scale={pw}:{ph}:force_original_aspect_ratio=increase,crop={pw}:{ph}",
-            str(out_png),
+def render_blender_scene(
+    scene: dict[str, Any], project: dict[str, Any], brand: dict[str, Any], project_dir: Path, out_path: Path, ffmpeg: str, still: bool
+) -> None:
+    """Render frames in Blender at the size of the picture area, then add the shared title, labels and source."""
+    blender = which_any("blender", "blender.exe")
+    script = SKILL_ROOT / "engine" / "blender-anatomy" / "render_anatomy.py"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="med_edu_blender_") as tmp:
+        _, _, mw, mh = media_region(scene, project, brand, Path(tmp) / "probe.png", None)
+        cmd = [
+            str(blender), "-b", "--python-exit-code", "1", "-P", str(script), "--",
+            "--project", str(project_dir), "--scene", scene["scene_id"], "--frames-dir", tmp,
+            "--width", str(mw), "--height", str(mh),
         ]
-    )
-    if res.returncode != 0 or not out_png.exists():
-        res = subprocess.run(
-            [
-                ffmpeg, "-y", "-v", "error", "-i", str(src), "-vframes", "1",
-                "-vf", f"scale={pw}:{ph}:force_original_aspect_ratio=increase,crop={pw}:{ph}",
-                str(out_png),
-            ]
-        )
-    return res.returncode == 0 and out_png.exists()
+        if still:
+            cmd.append("--still")
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        frames = sorted(Path(tmp).glob("f_*.png"))
+        if res.returncode != 0 or not frames:
+            reasons = [ln for ln in (res.stdout + "\n" + res.stderr).splitlines() if "Error" in ln]
+            raise RuntimeError(f"Blender failed: {_tail(chr(10).join(reasons) or res.stderr or res.stdout, 3)}")
+        fps = int(project["video"]["fps"])
+        first = int(frames[0].stem.split("_")[1])
+        media = ["-framerate", str(fps), "-start_number", str(first), "-i", str(Path(tmp) / "f_%05d.png")]
+        _compose(scene, project, brand, out_path, ffmpeg, media, "format=gbrp", (mw, mh), still)
 
 
-def render_scene_preview(
+def render_scene(
     scene: dict[str, Any],
     project: dict[str, Any],
     brand: dict[str, Any],
     project_dir: Path,
-    out_png: Path,
-    has_gpu: bool,
-    ffmpeg: str | None,
-    remotion_bundle: Path | None = None,
+    out_path: Path,
+    hw: dict[str, Any],
+    still: bool = False,
+    bundle_dir: Path | None = None,
 ) -> str:
-    """Render a single preview still PNG for Gate 2 storyboard inspection; returns engine used."""
-    from storyboard_build import render_fallback_preview_still
-
+    """Draw one scene with its real engine and return the engine's name. Raises EngineMissing or RuntimeError."""
+    ffmpeg = hw["ffmpeg"]
     mode = project["video"]["mode"]
-    out_png.parent.mkdir(parents=True, exist_ok=True)
-
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    if mode != "motion_graphic" and not ffmpeg:
+        raise EngineMissing("FFmpeg is not installed")
+    if mode == "still_image":
+        render_still_image_scene(scene, project, brand, project_dir, out_path, ffmpeg, still)
+        return "still_image"
+    if mode == "broll_clip":
+        render_broll_scene(scene, project, brand, project_dir, out_path, ffmpeg, still)
+        return "broll_keyframe" if still else "broll_clip"
     if mode == "motion_graphic":
-        if try_remotion_scene(scene, project, brand, project_dir, out_png, has_gpu, still_only=True, bundle_dir=remotion_bundle):
-            return "remotion_still"
-    elif mode == "3d_anatomy":
-        if try_3d_scene(scene, project, project_dir, out_png, still_only=True):
-            return "3d_viewport_still"
-    elif mode == "broll_clip" and ffmpeg:
-        if render_broll_preview_still(scene, project, project_dir, out_png, ffmpeg):
-            return "broll_keyframe"
-
-    render_fallback_preview_still(scene, project, brand, out_png, project_dir)
-    return "pillow_preview"
+        render_remotion_scene(scene, project, brand, project_dir, out_path, hw["has_gpu"], still, bundle_dir)
+        return "remotion_still" if still else "remotion"
+    engine = pick_3d_engine(scene, project)
+    if engine == "blender":
+        render_blender_scene(scene, project, brand, project_dir, out_path, ffmpeg, still)
+    else:
+        render_threejs_batch([threejs_job(scene, project, brand, project_dir, out_path, still)], project_dir, hw["has_gpu"])
+    return "3d_viewport_still" if still else engine
 
 
 def main() -> int:
@@ -525,10 +598,15 @@ def main() -> int:
     parser.add_argument("--preview", action="store_true", help="Render per-scene preview stills (build/previews/SXX.png) for Gate 2 review.")
     parser.add_argument("--force", action="store_true", help="Re-render even if content hash matches cached chunk.")
     parser.add_argument("--workers", type=int, default=0, help="Max parallel workers for independent FFmpeg scenes (0=auto).")
+    parser.add_argument(
+        "--accept-fallback", action="store_true",
+        help="The user agreed to plain text cards for scenes whose engine is missing or failing. Without it, QA fails those scenes.",
+    )
     parser.add_argument("--allow-unapproved", action="store_true", help="Bypass Gate 2 approval check (for smoke testing only).")
     args = parser.parse_args()
 
-    ffmpeg = which_any("ffmpeg", "ffmpeg.exe")
+    hw = detect_hardware()
+    ffmpeg = hw["ffmpeg"]
     if not args.preview and not ffmpeg:
         print("ERROR: ffmpeg is required for rendering.", file=sys.stderr)
         return 2
@@ -547,219 +625,173 @@ def main() -> int:
         return 2
 
     scenes: list[dict[str, Any]] = sb.get("scenes", [])
-    if not scenes:
-        print("ERROR: storyboard.json contains no scenes.", file=sys.stderr)
+    # Gate 2 comes first, before any check that reads media, bundles or renders.
+    if not args.preview and not args.allow_unapproved and scenes and gate_2_blocked(project, scenes, project_dir):
+        return 3
+    errors, warnings = validate_storyboard(project, scenes, project_dir)
+    if errors:
+        print(f"ERROR: storyboard.json has {len(errors)} problem(s) to fix:", file=sys.stderr)
+        for err in errors:
+            print(f"  - {err}", file=sys.stderr)
         return 2
+    for warn in warnings:
+        print(f"[WARN] {warn}")
 
     known_ids = {s["scene_id"] for s in scenes}
     target_ids = {s.strip() for s in args.scenes.split(",") if s.strip()} if args.scenes else None
-    if target_ids is not None:
-        unknown = sorted(target_ids - known_ids)
-        if unknown:
-            print(f"ERROR: Unknown scene ID(s): {', '.join(unknown)}. Available: {', '.join(sorted(known_ids))}", file=sys.stderr)
-            return 2
-
-    hw = detect_hardware()
+    if target_ids is not None and target_ids - known_ids:
+        unknown = ", ".join(sorted(target_ids - known_ids))
+        print(f"ERROR: Unknown scene ID(s): {unknown}. Available: {', '.join(sorted(known_ids))}", file=sys.stderr)
+        return 2
+    selected = [s for s in scenes if target_ids is None or s["scene_id"] in target_ids]
     mode = project["video"]["mode"]
-    remotion_dir = SKILL_ROOT / "engine" / "remotion-template"
-    remotion_installed = (remotion_dir / "node_modules" / "@remotion").exists()
-    remotion_bundle: Path | None = None
 
-    try:
-        if args.preview:
-            selected = [s for s in scenes if target_ids is None or s["scene_id"] in target_ids]
-            # Pre-validate preview paths stay inside project workspace
-            preview_targets: list[tuple[dict[str, Any], Path, str]] = []
-            for sc in selected:
-                sid = sc["scene_id"]
-                prev_rel = sc.get("preview_image") or f"build/previews/{sid}.png"
-                try:
-                    prev_abs = resolve_safe_subpath(project_dir, prev_rel)
-                except ValueError as exc:
-                    print(f"ERROR: Scene {sid} has unsafe preview_image: {exc}", file=sys.stderr)
-                    return 2
-                preview_targets.append((sc, prev_abs, str(prev_abs.relative_to(project_dir))))
+    def _save() -> None:
+        sb["scenes"] = scenes
+        save_json(sb_path, sb)
+        project["scenes"] = scenes
+        save_project(project_dir, project)
 
-            if mode == "motion_graphic" and len(selected) > 1 and remotion_installed:
-                remotion_bundle = build_remotion_bundle(remotion_dir, _quiet_npm_env(hw["has_gpu"]))
+    # What to draw: (scene, output path, path relative to the project, content hash)
+    jobs: list[tuple[dict[str, Any], Path, str, str]] = []
+    skipped_ids: list[str] = []
+    for sc in selected:
+        sid = sc["scene_id"]
+        new_hash = scene_content_hash(sc, project, project_dir)
+        rel = (sc.get("preview_image") or f"build/previews/{sid}.png") if args.preview else f"build/chunks/{sid}.mp4"
+        try:
+            out_abs = resolve_safe_subpath(project_dir, rel)
+        except ValueError as exc:
+            print(f"ERROR: Scene {sid} has unsafe preview_image: {exc}", file=sys.stderr)
+            return 2
+        fresh = (
+            not args.preview and not args.force and out_abs.exists()
+            and sc.get("rendered_hash") == new_hash and sc.get("render_status") == "rendered"
+            and (not sc.get("fallback_used") or sc.get("accept_fallback"))
+        )
+        if fresh:
+            skipped_ids.append(sid)
+        else:
+            jobs.append((sc, out_abs, str(out_abs.relative_to(project_dir)), new_hash))
 
-            # Batch Three.js preview stills into ONE headless Chromium session when >= 2 scenes use Three.js
-            batched_3d_done: set[str] = set()
-            if mode == "3d_anatomy":
-                three_jobs = [
-                    {"scene_id": sc["scene_id"], "out_path": str(prev_abs), "still": True}
-                    for sc, prev_abs, _ in preview_targets
-                    if _scene_uses_threejs(sc, project)
-                ]
-                if len(three_jobs) >= 2 and try_threejs_batch(three_jobs, project_dir):
-                    batched_3d_done = {j["scene_id"] for j in three_jobs}
-
-            previewed = 0
-            for sc, prev_abs, prev_rel in preview_targets:
-                sid = sc["scene_id"]
-                if sid in batched_3d_done:
-                    engine_used = "3d_viewport_still"
-                else:
-                    engine_used = render_scene_preview(
-                        sc, project, brand, project_dir, prev_abs, hw["has_gpu"], ffmpeg, remotion_bundle=remotion_bundle
-                    )
-                sc["preview_image"] = prev_rel
-                if sc.get("render_status", "pending") == "pending":
-                    sc["render_status"] = "previewed"
-                previewed += 1
-                print(f"[PREVIEW] {sid} -> {prev_rel} ({engine_used})")
-            sb["scenes"] = scenes
-            save_json(sb_path, sb)
-            project["scenes"] = scenes
-            save_project(project_dir, project)
-            print(f"Preview generation complete: {previewed} scene still(s) written.")
-            return 0
-
-        # Gate 2 enforcement BEFORE any bundling or rendering!
-        if not project["gates"].get("storyboard_approved") and not args.allow_unapproved:
-            print(
-                "BLOCKED (Gate 2): Storyboard has not been approved yet. "
-                "Present storyboard_viewer.html to the user and run storyboard_build.py <P> --approve first.",
-                file=sys.stderr,
-            )
-            return 3
-
-        # Filter scenes first so cached/skipped scenes never trigger unnecessary Remotion bundling
-        to_render: list[tuple[dict[str, Any], str, Path, str]] = []
-        skipped_ids: list[str] = []
-        for sc in scenes:
-            sid = sc["scene_id"]
-            if target_ids is not None and sid not in target_ids:
-                continue
-            new_hash = scene_content_hash(sc, project, project_dir)
-            chunk_rel = f"build/chunks/{sid}.mp4"
-            chunk_abs = resolve_safe_subpath(project_dir, chunk_rel)
-            chunk_abs.parent.mkdir(parents=True, exist_ok=True)
-
-            cached_hash = sc.get("rendered_hash")
-            if (
-                not args.force
-                and chunk_abs.exists()
-                and cached_hash == new_hash
-                and sc.get("render_status") == "rendered"
-            ):
-                skipped_ids.append(sid)
-                continue
-            to_render.append((sc, new_hash, chunk_abs, chunk_rel))
-
-        if not to_render:
-            if skipped_ids:
-                preview_list = ", ".join(skipped_ids[:8]) + (f" ... (+{len(skipped_ids) - 8})" if len(skipped_ids) > 8 else "")
-                print(f"[SKIP] {len(skipped_ids)} unchanged scene(s): {preview_list}")
-            if all(s.get("render_status") == "rendered" for s in scenes):
-                project["stage"] = "rendered"
-                save_project(project_dir, project)
-            print(f"Render complete: 0 rendered, {len(skipped_ids)} cached/skipped.")
-            return 0
-
+    if not args.preview and jobs:
         project["stage"] = "rendering"
         save_project(project_dir, project)
 
-        # Bundle Remotion only if >= 2 stale/pending scenes actually need Remotion rendering
-        if mode == "motion_graphic" and len(to_render) > 1 and remotion_installed:
-            remotion_bundle = build_remotion_bundle(remotion_dir, _quiet_npm_env(hw["has_gpu"]))
-
-        # Batch Three.js full renders into ONE browser session when >= 2 stale scenes use Three.js
-        batched_3d_done: set[str] = set()
+    remotion_dir = SKILL_ROOT / "engine" / "remotion-template"
+    bundle: Path | None = None
+    done: dict[str, str] = {}
+    problems: dict[str, str] = {}
+    failed: list[str] = []
+    try:
+        if mode == "motion_graphic" and len(jobs) > 1:
+            bundle = build_remotion_bundle(remotion_dir, _quiet_npm_env(hw["has_gpu"]))
         if mode == "3d_anatomy":
-            three_jobs = [
-                {"scene_id": sc["scene_id"], "out_path": str(chunk_abs), "still": False}
-                for sc, _, chunk_abs, _ in to_render
-                if _scene_uses_threejs(sc, project)
-            ]
-            if len(three_jobs) >= 2:
-                print(f"[RENDER] Batching {len(three_jobs)} Three.js 3D scene(s) in single Chromium session ...")
-                if try_threejs_batch(three_jobs, project_dir):
-                    batched_3d_done = {j["scene_id"] for j in three_jobs}
+            batch = []
+            for sc, out_abs, _, _ in jobs:
+                try:
+                    if pick_3d_engine(sc, project) == "threejs":
+                        batch.append(threejs_job(sc, project, brand, project_dir, out_abs, args.preview))
+                except (EngineMissing, ValueError):
+                    pass  # reported below, for this scene alone
+            if len(batch) >= 2:
+                print(f"[RENDER] Batching {len(batch)} Three.js 3D scene(s) ...")
+                try:
+                    render_threejs_batch(batch, project_dir, hw["has_gpu"])
+                    done = {j["scene_id"]: "3d_viewport_still" if args.preview else "threejs" for j in batch}
+                except RuntimeError as exc:
+                    print(f"  Batch stopped ({exc}); drawing the scenes one by one.")
+
+        def _one(job: tuple[dict[str, Any], Path, str, str]) -> tuple[str, str | None]:
+            """Return (engine, why a plain card was used instead)."""
+            sc, out_abs, _, _ = job
+            sid = sc["scene_id"]
+            if sid in done:
+                if sc.get("fade_edges") and not args.preview:
+                    fade_finished_scene(sc, out_abs, ffmpeg, int(project["video"]["fps"]))
+                return done[sid], None
+            if not args.preview:
+                print(f"[RENDER] {sid} ({mode}, {sc['duration_sec']}s) ...")
+            try:
+                engine = render_scene(sc, project, brand, project_dir, out_abs, hw, args.preview, bundle)
+                if engine in {"remotion", "threejs"} and sc.get("fade_edges") and ffmpeg:
+                    fade_finished_scene(sc, out_abs, ffmpeg, int(project["video"]["fps"]))
+                return engine, None
+            except EngineMissing as exc:
+                reason = str(exc)
+            except RuntimeError as exc:
+                if not args.accept_fallback:
+                    raise
+                reason = str(exc)
+            if args.preview:
+                from storyboard_build import render_fallback_preview_still
+
+                render_fallback_preview_still(sc, project, brand, out_abs, project_dir)
+                return "pillow_preview", reason
+            render_motion_card_fallback(sc, project, brand, out_abs, ffmpeg)
+            return "text_card", reason
+
+        def _finish(job: tuple[dict[str, Any], Path, str, str], result: tuple[str, str | None]) -> None:
+            sc, _, rel, new_hash = job
+            sid, (engine, reason) = sc["scene_id"], result
+            if reason:
+                problems[sid] = reason
+            if args.preview:
+                sc["preview_image"], sc["preview_hash"] = rel, new_hash
+                if sc.get("render_status", "pending") == "pending":
+                    sc["render_status"] = "previewed"
+                print(f"[PREVIEW] {sid} -> {rel} ({engine})")
+            else:
+                sc.update(
+                    content_hash=new_hash, rendered_hash=new_hash, render_status="rendered", chunk_path=rel,
+                    render_engine=engine, fallback_used=bool(reason),
+                )
+                if reason and args.accept_fallback:
+                    sc["accept_fallback"] = True
+            _save()
+
+        def _fail(job: tuple[dict[str, Any], Path, str, str], exc: BaseException) -> None:
+            sc = job[0]
+            failed.append(sc["scene_id"])
+            if not args.preview:
+                sc["render_status"] = "failed"
+            _save()
+            print(f"ERROR: Scene {sc['scene_id']} failed to render: {exc}", file=sys.stderr)
 
         max_workers = args.workers if args.workers > 0 else min(4, max(1, hw["cpu_count"] // 2))
-        can_parallel = max_workers > 1 and len(to_render) > 1 and mode in {"still_image", "broll_clip"}
-
-        def _render_one(item: tuple[dict[str, Any], str, Path, str]) -> tuple[dict[str, Any], str, str]:
-            sc, new_hash, chunk_abs, chunk_rel = item
-            sid = sc["scene_id"]
-            if sid in batched_3d_done:
-                return sc, new_hash, chunk_rel
-            print(f"[RENDER] {sid} ({mode}, {sc['duration_sec']}s) ...")
-            if mode == "motion_graphic":
-                if not try_remotion_scene(sc, project, brand, project_dir, chunk_abs, hw["has_gpu"], bundle_dir=remotion_bundle):
-                    print(f"  [FALLBACK] {sid}: Remotion runtime not installed; rendering Pillow+FFmpeg motion card.")
-                    render_motion_card_fallback(sc, project, brand, chunk_abs, ffmpeg)  # type: ignore[arg-type]
-            elif mode == "still_image":
-                render_still_image_scene(sc, project, brand, project_dir, chunk_abs, ffmpeg)  # type: ignore[arg-type]
-            elif mode == "broll_clip":
-                render_broll_scene(sc, project, brand, project_dir, chunk_abs, ffmpeg)  # type: ignore[arg-type]
-            elif mode == "3d_anatomy":
-                if not try_3d_scene(sc, project, project_dir, chunk_abs):
-                    print(f"  [FALLBACK] {sid}: 3D runtime (Blender/Three.js deps) not installed; rendering anatomical card fallback.")
-                    render_motion_card_fallback(sc, project, brand, chunk_abs, ffmpeg)  # type: ignore[arg-type]
-            return sc, new_hash, chunk_rel
-
-        rendered_count = 0
-        if can_parallel:
-            with ThreadPoolExecutor(max_workers=max_workers) as pool:
-                fut_map = {pool.submit(_render_one, item): item[0] for item in to_render}
-                for fut in as_completed(fut_map):
-                    sc_ref = fut_map[fut]
-                    try:
-                        sc_done, new_hash, chunk_rel = fut.result()
-                    except Exception as exc:
-                        sc_ref["render_status"] = "failed"
-                        sb["scenes"] = scenes
-                        save_json(sb_path, sb)
-                        project["scenes"] = scenes
-                        save_project(project_dir, project)
-                        print(f"ERROR: Scene {sc_ref['scene_id']} failed to render: {exc}", file=sys.stderr)
-                        return 1
-                    sc_done["content_hash"] = new_hash
-                    sc_done["rendered_hash"] = new_hash
-                    sc_done["render_status"] = "rendered"
-                    sc_done["chunk_path"] = chunk_rel
-                    rendered_count += 1
-                    sb["scenes"] = scenes
-                    save_json(sb_path, sb)
-                    project["scenes"] = scenes
-                    save_project(project_dir, project)
-        else:
-            for item in to_render:
-                sc_ref = item[0]
+        workers = max_workers if mode in {"still_image", "broll_clip"} else 1
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = {pool.submit(_one, job): job for job in jobs}
+            for fut in as_completed(futures):
                 try:
-                    sc_done, new_hash, chunk_rel = _render_one(item)
-                except Exception as exc:
-                    sc_ref["render_status"] = "failed"
-                    sb["scenes"] = scenes
-                    save_json(sb_path, sb)
-                    project["scenes"] = scenes
-                    save_project(project_dir, project)
-                    print(f"ERROR: Scene {sc_ref['scene_id']} failed to render: {exc}", file=sys.stderr)
-                    return 1
-                sc_done["content_hash"] = new_hash
-                sc_done["rendered_hash"] = new_hash
-                sc_done["render_status"] = "rendered"
-                sc_done["chunk_path"] = chunk_rel
-                rendered_count += 1
-                sb["scenes"] = scenes
-                save_json(sb_path, sb)
-                project["scenes"] = scenes
-                save_project(project_dir, project)
-
-        if skipped_ids:
-            preview_list = ", ".join(skipped_ids[:8]) + (f" ... (+{len(skipped_ids) - 8})" if len(skipped_ids) > 8 else "")
-            print(f"[SKIP] {len(skipped_ids)} unchanged scene(s): {preview_list}")
-
-        if all(s.get("render_status") == "rendered" for s in scenes):
-            project["stage"] = "rendered"
-        save_project(project_dir, project)
-        print(f"Render complete: {rendered_count} rendered, {len(skipped_ids)} cached/skipped.")
-        return 0
+                    _finish(futures[fut], fut.result())
+                except Exception as exc:  # one bad scene must not lose the others
+                    _fail(futures[fut], exc)
     finally:
-        if remotion_bundle is not None:
-            shutil.rmtree(remotion_bundle, ignore_errors=True)
+        if bundle is not None:
+            shutil.rmtree(bundle, ignore_errors=True)
+
+    if problems:
+        what = "planning cards" if args.preview else "plain text cards"
+        print(f"\n[FALLBACK] {len(problems)} scene(s) are {what}, not real pictures:")
+        for sid, reason in sorted(problems.items()):
+            print(f"  {sid}: {reason}")
+        if not args.preview and not args.accept_fallback:
+            print("  QA will fail these scenes. Fix the engine and render again, or, if the user agrees to cards, add --accept-fallback.")
+    if failed:
+        print(f"{len(failed)} scene(s) failed: {', '.join(sorted(failed))}", file=sys.stderr)
+        return 1
+    if args.preview:
+        print(f"Preview generation complete: {len(jobs)} scene still(s) written.")
+        return 0
+    if skipped_ids:
+        shown = ", ".join(skipped_ids[:8]) + (f" ... (+{len(skipped_ids) - 8})" if len(skipped_ids) > 8 else "")
+        print(f"[SKIP] {len(skipped_ids)} unchanged scene(s): {shown}")
+    if all(s.get("render_status") == "rendered" for s in scenes):
+        project["stage"] = "rendered"
+    save_project(project_dir, project)
+    print(f"Render complete: {len(jobs)} rendered, {len(skipped_ids)} cached/skipped.")
+    return 0
 
 
 if __name__ == "__main__":

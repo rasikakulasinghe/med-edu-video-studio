@@ -12,14 +12,25 @@ from pathlib import Path
 from typing import Any
 
 from common import (
+    FONTS_DIR,
+    VOICE_MODES,
+    delivery_fingerprint,
     escape_ffmpeg_concat_path,
+    escape_ffmpeg_filter_path,
+    gate_2_blocked,
     load_json,
     load_project,
     probe_media_duration,
     resolve_safe_subpath,
     save_project,
+    scene_content_hash,
+    subtitle_fingerprint,
+    voice_problem,
     which_any,
 )
+
+# Speech may run past the last picture by this much (a breath or room tone) before it counts as cut off.
+MAX_VOICE_OVERRUN_SEC = 0.25
 
 
 def two_pass_loudnorm(ffmpeg: str, in_wav: Path, out_wav: Path, target_lufs: float, target_dur: float) -> None:
@@ -39,6 +50,8 @@ def two_pass_loudnorm(ffmpeg: str, in_wav: Path, out_wav: Path, target_lufs: flo
         try:
             stats = json.loads(match.group(0))
             in_i = float(stats["input_i"])
+            if in_i <= -70.0:
+                raise RuntimeError(f"{in_wav.name} is silent; check the recording or the music file.")
             if -70.0 < in_i < 0.0:
                 af = (
                     f"loudnorm=I={target_lufs}:TP=-1.5:LRA=9:linear=true:"
@@ -88,6 +101,31 @@ def _build_clinical_sfx_bed(
     return out_wav
 
 
+def _own_file(project_dir: Path, rel: str | None, what: str) -> Path | None:
+    """The person's own music or effect file. Leaving it out silently would deliver something they did not ask for."""
+    try:
+        path = resolve_safe_subpath(project_dir, rel) if rel else None
+    except ValueError:
+        path = None
+    if path is None or not path.is_file():
+        print(f"ERROR: the custom {what} file is missing ({rel or 'none set'}).", file=sys.stderr)
+        return None
+    return path
+
+
+def stream_signature(path: Path) -> str:
+    """Everything that must be equal for two videos to be joined without encoding them again."""
+    ffprobe = which_any("ffprobe", "ffprobe.exe")
+    if not ffprobe:
+        return str(path)
+    res = subprocess.run(
+        [ffprobe, "-v", "error", "-select_streams", "v:0", "-show_data_hash", "md5", "-show_entries",
+         "stream=codec_name,profile,level,width,height,pix_fmt,time_base,r_frame_rate,color_range,color_space,extradata_hash", "-of", "csv", str(path)],
+        capture_output=True, text=True,
+    )
+    return res.stdout.strip() or str(path)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Master final MP4 with audio mix and subtitles.")
     parser.add_argument("project_dir")
@@ -111,11 +149,17 @@ def main() -> int:
         print("ERROR: No scenes found.", file=sys.stderr)
         return 2
 
+    if gate_2_blocked(project, scenes, project_dir):
+        return 3
+
     chunks: list[Path] = []
     for sc in scenes:
         chunk = project_dir / "build" / "chunks" / f"{sc['scene_id']}.mp4"
         if not chunk.exists():
             print(f"ERROR: Missing rendered chunk {chunk}. Run render_orchestrator.py first.", file=sys.stderr)
+            return 2
+        if sc.get("rendered_hash") != scene_content_hash(sc, project, project_dir):
+            print(f"ERROR: {sc['scene_id']} changed after it was rendered. Run render_orchestrator.py again.", file=sys.stderr)
             return 2
         chunks.append(chunk)
 
@@ -142,25 +186,34 @@ def main() -> int:
 
     sub_mode = project["subtitles"]["mode"]
     ass_path = project_dir / "build" / "captions_burned.ass"
-    burn_subs = sub_mode in ("burned_in", "both") and ass_path.exists()
+    burn_subs = sub_mode in ("burned_in", "both")
+    if sub_mode != "off" and project["subtitles"].get("built_for") != subtitle_fingerprint(project, scenes):
+        print("ERROR: the subtitles are missing or older than the storyboard. Run subtitle_engine.py first.", file=sys.stderr)
+        return 2
+    if burn_subs and not ass_path.exists():
+        print(f"ERROR: burned-in subtitles were requested but {ass_path} is missing. Run subtitle_engine.py first.", file=sys.stderr)
+        return 2
 
     final_mp4 = project_dir / "output" / "final.mp4"
     final_mp4.parent.mkdir(parents=True, exist_ok=True)
 
     master_wav: Path | None = None
     if sound_mode != "silent":
+        has_voice = sound_mode in VOICE_MODES
         voice_wav = project_dir / "build" / "voice.wav"
-        if not voice_wav.exists():
-            print(f"ERROR: Sound mode is '{sound_mode}' but {voice_wav} does not exist.", file=sys.stderr)
+        problem = voice_problem(project, scenes, project_dir)
+        if problem:
+            print(f"ERROR: {problem}.", file=sys.stderr)
             return 2
-
-        voice_dur = probe_media_duration(voice_wav)
-        if voice_dur is not None and voice_dur > video_dur + 0.5:
+        voice_dur = probe_media_duration(voice_wav) if has_voice else None
+        if voice_dur is not None and voice_dur > video_dur + MAX_VOICE_OVERRUN_SEC:
             print(
-                f"WARNING: voice.wav ({voice_dur:.2f}s) is longer than total video scenes ({video_dur:.2f}s) by "
-                f"{voice_dur - video_dur:.2f}s; trailing narration will be trimmed. Extend scene durations to avoid clipping speech.",
+                f"ERROR: the voice lasts {voice_dur:.2f} s but the pictures last {video_dur:.2f} s, so the last "
+                f"{voice_dur - video_dur:.2f} s of speech would be cut off. Lengthen the scenes in storyboard.json and render again "
+                "(changing only a scene's length keeps the approval).",
                 file=sys.stderr,
             )
+            return 2
 
         stems_dir = project_dir / "build" / "stems"
         stems_dir.mkdir(parents=True, exist_ok=True)
@@ -169,13 +222,12 @@ def main() -> int:
 
         # Build optional background music stem (custom track or subtle synthesized clinical ambient bed)
         music_bed_wav: Path | None = None
-        if sound_mode == "narration_sfx_music" or bg_music in {"ambient_bed", "custom"}:
-            if bg_music == "custom" and audio_cfg.get("custom_music_path"):
-                try:
-                    src_music = resolve_safe_subpath(project_dir, audio_cfg["custom_music_path"])
-                except ValueError:
-                    src_music = None
-                if src_music and src_music.is_file():
+        if bg_music in {"ambient_bed", "custom"}:
+            if bg_music == "custom":
+                src_music = _own_file(project_dir, audio_cfg.get("custom_music_path"), "music")
+                if src_music is None:
+                    return 2
+                if src_music:
                     music_bed_wav = stems_dir / "custom_music_bed.wav"
                     fade_d = min(1.2, max(0.1, video_dur / 3.0))
                     fade_out_st = max(0.0, video_dur - fade_d)
@@ -210,12 +262,11 @@ def main() -> int:
         sfx_bed_wav: Path | None = None
         if event_sfx == "subtle_clinical":
             sfx_bed_wav = _build_clinical_sfx_bed(ffmpeg, scenes, video_dur, stems_dir / "clinical_sfx.wav")
-        elif event_sfx == "custom" and audio_cfg.get("custom_sfx_path"):
-            try:
-                src_sfx = resolve_safe_subpath(project_dir, audio_cfg["custom_sfx_path"])
-            except ValueError:
-                src_sfx = None
-            if src_sfx and src_sfx.is_file():
+        elif event_sfx == "custom":
+            src_sfx = _own_file(project_dir, audio_cfg.get("custom_sfx_path"), "sound effect")
+            if src_sfx is None:
+                return 2
+            if src_sfx:
                 sfx_bed_wav = stems_dir / "custom_sfx.wav"
                 subprocess.run(
                     [
@@ -226,21 +277,40 @@ def main() -> int:
                     check=True,
                 )
 
-        if music_bed_wav is None and sfx_bed_wav is None:
+        if not has_voice:
+            beds = [w for w in (music_bed_wav, sfx_bed_wav) if w is not None]
+            if not beds:
+                print("ERROR: sound mode is 'music_only' but there is nothing to play: no music is set, and soft cues need a second scene.", file=sys.stderr)
+                return 2
+            pre = stems_dir / "pre_norm_mix.wav"
+            mix = f"amix=inputs={len(beds)}:duration=longest:normalize=0," if len(beds) > 1 else ""
+            subprocess.run(
+                [ffmpeg, "-y", "-v", "error", *[a for b in beds for a in ("-i", str(b))], "-filter_complex",
+                 f"{''.join(f'[{i}:a]' for i in range(len(beds)))}{mix}apad=whole_dur={video_dur:.3f},atrim=0:{video_dur:.3f}[o]",
+                 "-map", "[o]", "-ar", "48000", "-ac", "2", str(pre)],
+                check=True,
+            )
+            if music_bed_wav is not None:
+                two_pass_loudnorm(ffmpeg, pre, master_wav, target_lufs, video_dur)
+                pre.unlink(missing_ok=True)
+            else:
+                pre.replace(master_wav)  # a few soft cues must stay soft, not be raised to full loudness
+        elif music_bed_wav is None and sfx_bed_wav is None:
             two_pass_loudnorm(ffmpeg, voice_wav, master_wav, target_lufs, video_dur)
         else:
             pre_norm_wav = stems_dir / "pre_norm_mix.wav"
             inputs = ["-i", str(voice_wav)]
             fc_parts: list[str] = []
+            pad = f"apad=whole_dur={video_dur:.3f}"  # music carries on after the last word
             mix_labels: list[str] = []
             if music_bed_wav is not None:
                 m_idx = len(inputs) // 2
                 inputs.extend(["-i", str(music_bed_wav)])
-                fc_parts.append("[0:a]aformat=channel_layouts=stereo,asplit=2[v1][v2]")
+                fc_parts.append(f"[0:a]aformat=channel_layouts=stereo,{pad},asplit=2[v1][v2]")
                 fc_parts.append(f"[{m_idx}:a][v2]sidechaincompress=threshold=0.03:ratio=6:attack=40:release=350[ducked]")
                 mix_labels.extend(["[v1]", "[ducked]"])
             else:
-                fc_parts.append("[0:a]aformat=channel_layouts=stereo[v1]")
+                fc_parts.append(f"[0:a]aformat=channel_layouts=stereo,{pad}[v1]")
                 mix_labels.append("[v1]")
             if sfx_bed_wav is not None:
                 s_idx = len(inputs) // 2
@@ -258,52 +328,45 @@ def main() -> int:
             two_pass_loudnorm(ffmpeg, pre_norm_wav, master_wav, target_lufs, video_dur)
             pre_norm_wav.unlink(missing_ok=True)
 
-    # Single-pass final mux: stream-copy video when no burned subtitles (instant, lossless!),
-    # falling back to single-pass CapCut-safe H.264 encode if chunks differ or subtitles are burned in.
+    # The video is copied without loss when nothing is burned in and all scenes were encoded alike.
+    # Scenes from different encoders (a text card beside a Remotion scene) have different clocks and headers:
+    # copying them would give wrong timing, so they are joined as pictures and encoded once.
     fps = int(project["video"]["fps"])
-    audio_inputs = ["-i", str(master_wav)] if master_wav is not None else []
-    audio_maps = (
-        ["-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-profile:a", "aac_low", "-ar", "48000", "-ac", "2", "-b:a", "192k", "-shortest"]
-        if master_wav is not None
-        else ["-map", "0:v:0", "-an"]
-    )
-    if burn_subs:
-        vf_args = ["-vf", f"setsar=1,ass={ass_path.name},format=yuv420p"]
-    else:
-        vf_args = ["-vf", "setsar=1,format=yuv420p"]
-
+    audio_out = ["-c:a", "aac", "-profile:a", "aac_low", "-ar", "48000", "-ac", "2", "-b:a", "192k", "-shortest"]
     used_copy = False
-    if not burn_subs:
-        copy_cmd = [
-            ffmpeg, "-y", "-v", "error",
-            "-f", "concat", "-safe", "0", "-i", str(concat_list),
-            *audio_inputs,
-            *audio_maps,
-            "-c:v", "copy",
-            "-movflags", "+faststart",
-            str(final_mp4),
-        ]
-        res = subprocess.run(copy_cmd)
-        if res.returncode == 0 and final_mp4.exists():
-            used_copy = True
+    if not burn_subs and len({stream_signature(c) for c in chunks}) == 1:
+        audio_args = ["-i", str(master_wav), "-map", "0:v:0", "-map", "1:a:0", *audio_out] if master_wav is not None else ["-map", "0:v:0", "-an"]
+        res = subprocess.run(
+            [ffmpeg, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(concat_list), *audio_args,
+             "-c:v", "copy", "-movflags", "+faststart", str(final_mp4)]
+        )
+        joined = probe_media_duration(final_mp4) if res.returncode == 0 and final_mp4.exists() else None
+        used_copy = joined is not None and abs(joined - video_dur) < 0.25
 
     if not used_copy:
-        encode_cmd = [
-            ffmpeg, "-y", "-v", "error",
-            "-f", "concat", "-safe", "0", "-i", str(concat_list),
-            *audio_inputs,
-            *vf_args,
-            *audio_maps,
-            "-c:v", "libx264", "-profile:v", "high", "-preset", "fast", "-pix_fmt", "yuv420p", "-crf", "18",
-            "-r", str(fps), "-g", str(max(1, fps)),
-            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-            "-movflags", "+faststart",
-            str(final_mp4),
-        ]
-        subprocess.run(encode_cmd, cwd=str(ass_path.parent) if burn_subs else None, check=True)
+        n = len(chunks)
+        graph = "".join(f"[{k}:v:0]setpts=PTS-STARTPTS,setsar=1[p{k}];" for k in range(n))
+        graph += "".join(f"[p{k}]" for k in range(n)) + f"concat=n={n}:v=1:a=0"
+        if burn_subs:
+            graph += f",ass={ass_path.name}:fontsdir={escape_ffmpeg_filter_path(FONTS_DIR)}"
+        graph += ",format=yuv420p[v]"
+        subprocess.run(
+            [
+                ffmpeg, "-y", "-v", "error", *[a for c in chunks for a in ("-i", str(c))],
+                *(["-i", str(master_wav)] if master_wav is not None else []),
+                "-filter_complex", graph, "-map", "[v]", *(["-map", f"{n}:a:0", *audio_out] if master_wav is not None else ["-an"]),
+                "-c:v", "libx264", "-profile:v", "high", "-preset", "fast", "-pix_fmt", "yuv420p", "-crf", "18",
+                "-r", str(fps), "-g", str(max(1, fps)),
+                "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+                "-movflags", "+faststart",
+                str(final_mp4),
+            ],
+            cwd=str(ass_path.parent) if burn_subs else None, check=True,
+        )
 
     final_dur = probe_media_duration(final_mp4)
     project["stage"] = "mastered"
+    project["mastered_for"] = delivery_fingerprint(project, scenes, project_dir)
     if final_dur is not None:
         project["video"]["measured_duration_sec"] = round(final_dur, 3)
     save_project(project_dir, project)
@@ -313,4 +376,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except RuntimeError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        raise SystemExit(2) from exc

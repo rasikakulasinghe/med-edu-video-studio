@@ -1,33 +1,32 @@
-# Rendering, Resumability & Final QA Gate Reference
+# Stage 4 and 5: render, finish, check
 
-## 1. Resumable Scene Caching & Single-Scene Revisions
+## Order after approval
 
-Each scene tracks `content_hash` and `rendered_hash` (16-char SHA-256 over visual directive, chapter, duration, callouts, `fade_edges`, 3D `camera`/`cutaway`/`motion`/`model_rotation`/`preserve_scale`/`scale_bar`/`custom_scene_script`, `brand.json`, `asset_path` & `custom_scene_script` mtime/size, resolution, fps, and mode).
+```bash
+audio_pipeline.py <P> --tts <provider>   # only for a generated voice
+render_orchestrator.py <P>               # finished scenes are reused
+subtitle_engine.py <P>                   # if subtitles are on
+audio_master.py <P>                      # output/final.mp4
+deliver_qa.py <P>
+```
 
-- **Crash resumability & shortcuts:** `render_orchestrator.py` renders `build/chunks/S01.mp4`, `S02.mp4`, … (using `--workers` parallel FFmpeg workers for independent `still_image`/`broll_clip` scenes, batched single-Chromium sessions for Three.js, and deferred bundle-once Remotion compilation) and persists state after each scene. Re-running skips unchanged rendered chunks automatically. Use `skill_ops.py --status <P> --compact` to inspect scene freshness, `--resume <P>` to continue an approved project through QA, or `--clean <P>` to reclaim intermediate `build/` space.
-- **Post-render edit:** Update affected scene(s) in `storyboard.json`, then run `python3 <skill>/scripts/skill_ops.py --resume <P>` (or invoke stages manually):
-  ```bash
-  python3 <skill>/scripts/render_orchestrator.py <P> --scenes S04
-  python3 <skill>/scripts/subtitle_engine.py <P>
-  python3 <skill>/scripts/audio_master.py <P>
-  python3 <skill>/scripts/deliver_qa.py <P>
-  ```
+`skill_ops.py --status <P>` says what is out of date and `--resume <P>` runs what remains. After an edit to an approved scene: check, preview, ask, `--approve`, then `--resume`.
 
-## 2. Automatic Hardware Fallbacks
+## When a scene cannot be drawn
 
-| Engine | GPU | CPU Fallback |
-| :--- | :--- | :--- |
-| Remotion (`motion_graphic`) | Hardware WebGL | `REMOTION_GL=swangle` (auto-set, deferred bundle-once) or scaled Pillow + FFmpeg motion card |
-| Three.js (`3d_anatomy`) | Headless Chrome ANGLE | SwiftShader (`--use-angle=swiftshader`, batched single-Chromium session + stdin FFmpeg pipe) |
-| Blender (`blender_bpy`) | CUDA / Metal / EEVEE | Headless Cycles-CPU (`16` preview / `32` final samples) — warn before >3 min renders |
+| Message | Do |
+| :--- | :--- |
+| Engine is missing | `skill_ops.py --install`, or offer another kind of visual |
+| Text or labels do not fit | shorten or split the scene |
+| Structure not found | use a name from the list in the message |
+| Engine failed | read the message, fix the model or script, render that scene again |
 
-## 3. Automated QA Gate (`deliver_qa.py`)
+The renderer then puts a plain text card in place and QA fails. Only if the user accepts the card, run `render_orchestrator.py <P> --scenes S02 --accept-fallback`.
 
-Checks and builds `<P>/build/contact_sheet_final.jpg`:
-1. **CapCut Timeline Joinability:** H.264 High `yuv420p` video, square pixels (`SAR 1:1`), constant frame rate (`CFR`, 1 s GOP, BT.709, `+faststart`), clean full-frame clip edges (no forced fade-to-black unless `scene.fade_edges: true`), and `48 kHz` stereo AAC-LC audio (or clean `-an` silent track).
-2. Exact resolution (`720p` / `1080p` / `4K` across `16:9`, `9:16`, or `1:1`) and FPS check.
-3. Duration matches `storyboard.json` sum (`±0.75 s`).
-4. Audio matches `sound_mode`: **0 audio streams** when `silent`; **-14 ± 2.0 LUFS** when narrated (2-pass `loudnorm`).
-5. Subtitles `.srt`/`.vtt` (and `captions_burned.ass` when burned-in) exist, non-empty, and glossary-locked.
-6. WCAG contrast `>= 4.5:1` (primary text) and `>= 3.0:1` (accent); dark/black frame detection.
-7. Unresolved `TODO`/`UNVERIFIED`/`TBD` check on `clinical_facts.md` and `assets_license.md`.
+A graphics card is used when there is one. Without it, 3D takes several seconds per second of video and Blender much longer: say so before a long render and offer 720p.
+
+## QA
+
+`deliver_qa.py` prints `QA RESULT: PASS`, `PASS (with warnings)` or `FAIL`. It fails for an unapproved or changed storyboard, an out-of-date video, voice or subtitles, text cards the user did not accept, `TODO` / `TBD` / `UNVERIFIED`, wrong size, frame rate or length, silent or cut-off audio, and loudness far from target.
+
+QA cannot judge medicine. Look at `build/contact_sheet_final.jpg` yourself for wrong sides, labels on the wrong structure and unreadable text, and ask the clinician to watch the clip before it is published.

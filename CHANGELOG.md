@@ -5,6 +5,22 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed after the deep audit
+Projects made with an earlier version need one new approval, and the quality check is stricter.
+
+- **Approval:** it now belongs to the exact words, pictures and labels. A later change reopens it, no voice is made before it, and `UNVERIFIED` blocks it.
+- **Words:** the glossary no longer replaces words (it could turn one medical term into another). It corrects letter case, lists doubtful words, and converts British or American spelling on request.
+- **Voice:** made for each scene from the approved narration. Scenes are lengthened to fit, so speech is not cut off. Silent or cut-off speech is an error. `music_only` is new.
+- **3D anatomy:** the organ is never guessed. Eight organs were redrawn as solid models with chambers, valves, walls and vessels, true views, filled sections, a heart that beats in phase, and labels that point to the structure. The scale bar is measured. `pulse` is refused for organs that do not beat.
+- **Blender:** draws only a real model, uses the same axes as Three.js (this changes `model_rotation`), and works with 4.5 and 5.x.
+- **Motion graphics:** charts, loops, bar charts, pathways, algorithms and tables. Text that does not fit stops the render.
+- **Pictures and clips:** no cropping, no compulsory zoom, labels and sources are drawn, short clips hold their last frame.
+- **Joining:** motion graphics are written in the colour format that editors expect, with one keyframe a second; scenes from different engines are joined with correct timing; `fade_edges` works with every engine.
+- **Quality check:** fails for text cards that were not accepted, out-of-date parts, silent sound and wrong length.
+- **Fonts:** Noto Sans is bundled, including Sinhala, Tamil and medical symbols.
+- **Claude and Antigravity:** question cards keep to the limits of both apps, install folders are given for both, and `SKILL.md` is about half as long.
+- **Tests:** `evals/audit_regression_test.py` has a check for each problem.
+
 ### Added
 - **3D Anatomical Accuracy Controls, `.obj`/`.mtl` Loader & Custom Scene Hooks (`engine/threejs-anatomy/`, `engine/blender-anatomy/`, `templates/project_schema.json`, `references/mode_3d_anatomy.md`):**
   - Made 3D cutaway planes and pulsatile scaling strictly **opt-in** per scene (`cutaway: {enabled, axis, start, end, target_meshes}` and `motion: "orbit"|"static"|"pulse"|"turntable"`) so imported real anatomical meshes are never blindly sliced or rhythmically deformed.

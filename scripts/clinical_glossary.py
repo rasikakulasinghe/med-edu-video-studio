@@ -192,108 +192,170 @@ def cmd_build(args: argparse.Namespace) -> int:
     return 0
 
 
-def correct_text_with_glossary(text: str, terms: list[str], cutoff: float = 0.88) -> tuple[str, list[tuple[str, str]]]:
-    """Clinically safe glossary lock: multi-word canonical phrases + acronym casing + guarded fuzzy typo fix."""
-    exact_cased: dict[str, str] = {}
-    fuzzy_by_len: dict[int, list[str]] = {}
-    single_fuzzy: dict[str, str] = {}
-    multi_word_terms: list[str] = []
+# Ordinary English words that are also acronyms. Their case is never changed, only suggested.
+_AMBIGUOUS_ACRONYMS = {"aids", "cap", "map", "flair", "cast", "mass", "care", "face", "rice", "sirs", "nexus", "scout", "pain"}
 
-    for t in terms:
-        t_clean = t.strip()
-        if not t_clean:
-            continue
-        if " " in t_clean:
-            multi_word_terms.append(t_clean)
-            continue
-        low = t_clean.lower()
-        if (len(t_clean) >= 3 and (any(c.isupper() for c in t_clean) or any(c.isdigit() for c in t_clean))) or (
-            t_clean in _TWO_LETTER_CLINICAL_ACRONYMS
-        ):
-            exact_cased[low] = t_clean
-        if len(t_clean) >= 7:
-            single_fuzzy[low] = t_clean
-            fuzzy_by_len.setdefault(len(low), []).append(low)
+# (British, American) pairs, used to spot mixed spelling and, only when asked, to apply one style.
+# Anywhere in a word:
+_STEMS_ANYWHERE = (
+    ("haemorrh", "hemorrh"), ("haemoglob", "hemoglob"), ("ischaemi", "ischemi"), ("anaemi", "anemi"), ("leukaemi", "leukemi"),
+    ("hypoxaemi", "hypoxemi"), ("septicaemi", "septicemi"), ("bacteraemi", "bacteremi"), ("viraemi", "viremi"),
+    ("glycaemi", "glycemi"), ("kalaemi", "kalemi"), ("natraemi", "natremi"), ("calcaemi", "calcemi"), ("lipidaemi", "lipidemi"),
+    ("volaemi", "volemi"), ("acidaemi", "acidemi"), ("thalassaemi", "thalassemi"), ("polycythaemi", "polycythemi"),
+    ("oesophag", "esophag"), ("diarrhoea", "diarrhea"), ("pnoea", "pnea"), ("anaesthe", "anesthe"), ("paediatr", "pediatr"),
+    ("orthopaedic", "orthopedic"), ("gynaecolog", "gynecolog"), ("caecum", "cecum"), ("caecal", "cecal"),
+    ("lymphoedema", "lymphedema"), ("papilloedema", "papilledema"), ("myxoedema", "myxedema"), ("behaviour", "behavior"),
+)
+# Only at the start of a word ("hemo" also sits inside "chemotherapy", "hemat" inside "schematic"):
+_STEMS_START = (
+    ("haemat", "hemat"), ("haemo", "hemo"), ("uraemi", "uremi"), ("oedema", "edema"), ("oestrog", "estrog"), ("oestrad", "estrad"),
+    ("aetiolog", "etiolog"), ("faecal", "fecal"), ("faeces", "feces"), ("paraesthesi", "paresthesi"),
+)
+# Only as a whole word, with or without a final s ("liter" also starts "literature"):
+_WHOLE_WORDS = (
+    ("tumour", "tumor"), ("colour", "color"), ("fibre", "fiber"), ("centre", "center"), ("litre", "liter"),
+    ("millilitre", "milliliter"), ("titre", "titer"), ("goitre", "goiter"), ("calibre", "caliber"),
+)
 
-    replacements: list[tuple[str, str]] = []
-    corrected = text
 
-    # 0. Multi-word clinical/anatomical phrase locking (longest phrases first)
-    if multi_word_terms:
-        multi_sorted = sorted(multi_word_terms, key=len, reverse=True)
-        multi_map = {re.sub(r"\s+", " ", p).lower(): p for p in multi_sorted}
-        # Only enforce exact casing on multi-word terms that have specific capitalization (e.g. Terminologia Anatomica, Circle of Willis, PAS stain)
-        cased_phrases = [p for p in multi_sorted if any(c.isupper() for c in p)]
-        if cased_phrases:
-            pat = re.compile(
-                r"\b(?:" + "|".join(re.escape(p).replace(r"\ ", r"\s+") for p in cased_phrases) + r")\b",
-                re.IGNORECASE,
-            )
-
-            def _replace_phrase(m: re.Match[str]) -> str:
-                found = m.group(0)
-                key = re.sub(r"\s+", " ", found).lower()
-                canonical = multi_map.get(key)
-                if canonical and canonical != found:
-                    replacements.append((found, canonical))
-                    return canonical
-                return found
-
-            corrected = pat.sub(_replace_phrase, corrected)
-
-    fuzzy_cache: dict[str, str | None] = {}
-
-    def _lookup_fuzzy(low: str) -> str | None:
-        if low in fuzzy_cache:
-            return fuzzy_cache[low]
-        candidates: list[str] = []
-        lw = len(low)
-        for length in range(max(7, lw - 2), lw + 3):
-            candidates.extend(fuzzy_by_len.get(length, ()))
-        candidates = [c for c in candidates if c[0] == low[0]]
-        eff_cutoff = max(cutoff, 0.89) if lw < 10 else cutoff
-        best: str | None = None
-        if candidates:
-            matches = difflib.get_close_matches(low, candidates, n=2, cutoff=eff_cutoff)
-            for cand in matches:
-                if _conflicts_by_clinical_prefix(low, cand):
-                    continue
-                if _is_inflection_variant(low, cand):
-                    continue
-                best = single_fuzzy[cand]
-                break
-        fuzzy_cache[low] = best
-        return best
-
-    def _replace(match: re.Match[str]) -> str:
-        word = match.group(0)
-        low = word.lower()
-        # 1. Exact case lock for clinical acronyms / mixed-case terms (e.g. hfref -> HFrEF, cyp3a4 -> CYP3A4)
-        if low in exact_cased:
-            canonical = exact_cased[low]
-            # For 2-letter acronyms (MI, AF, CT), only lock if already all-caps or mixed-case to avoid common English words ("as", "or", "in", "pe")
-            if len(canonical) == 2 and word.islower():
-                return word
-            if canonical != word:
-                replacements.append((word, canonical))
-                return canonical
-            return word
-        if len(word) < 7:
-            return word
-        # 2. Exact match in fuzzy dictionary -> already spelled correctly
-        if low in single_fuzzy:
-            return word
-        # 3. Guarded fuzzy typo correction
-        canonical = _lookup_fuzzy(low)
-        if canonical:
-            fixed = canonical[0].upper() + canonical[1:] if word[0].isupper() and canonical[0].islower() else canonical
-            if fixed != word:
-                replacements.append((word, fixed))
-                return fixed
+def _spelling_word(word: str, to_american: bool) -> str:
+    low = word.lower()
+    out = low
+    i, j = (0, 1) if to_american else (1, 0)
+    for pair in _WHOLE_WORDS:
+        if low in (pair[i], pair[i] + "s"):
+            out = pair[j] + low[len(pair[i]):]
+    for pair in _STEMS_START:
+        if out.startswith(pair[i]):
+            out = pair[j] + out[len(pair[i]):]
+    for pair in _STEMS_ANYWHERE:
+        # A British stem may contain its American twin ("oesophag" holds "esophag").
+        out = out.replace(pair[1], pair[0]) if not to_american and pair[0] not in out else out
+        out = out.replace(pair[0], pair[1]) if to_american else out
+    if out == low:
         return word
+    if word.isupper():
+        return out.upper()
+    return out[0].upper() + out[1:] if word[0].isupper() else out
 
-    corrected = re.sub(r"\b[A-Za-z][A-Za-z0-9-]{1,}\b", _replace, corrected)
-    return corrected, replacements
+
+def _spelling_sub(text: str, to_american: bool) -> str:
+    return re.sub(r"[A-Za-z]+", lambda m: _spelling_word(m.group(0), to_american), text)
+
+
+def spelling_styles(text: str) -> tuple[set[str], set[str]]:
+    """Words of the text in British-only and in American-only medical spelling."""
+    british, american = set(), set()
+    for word in set(re.findall(r"[A-Za-z]{4,}", text)):
+        if _spelling_sub(word, True) != word:
+            british.add(word)
+        elif _spelling_sub(word, False) != word:
+            american.add(word)
+    return british, american
+
+
+def apply_spelling(text: str, style: str) -> str:
+    """Apply one spelling style to known medical stems. 'keep' leaves the author's words alone."""
+    if style not in {"british", "american"}:
+        return text
+    return _spelling_sub(text, style == "american")
+
+
+def mixed_spelling_warning(text: str) -> str | None:
+    british, american = spelling_styles(text)
+    if british and american:
+        return (
+            f"British and American spelling are mixed: {', '.join(sorted(british)[:4])} beside {', '.join(sorted(american)[:4])}. "
+            "Choose one with --spelling british or american."
+        )
+    return None
+
+
+def _term_tables(terms: list[str]) -> tuple[dict[str, str], dict[str, str], list[str]]:
+    exact_cased: dict[str, str] = {}
+    single: dict[str, str] = {}
+    phrases: list[str] = []
+    for raw in terms:
+        term = raw.strip()
+        if not term:
+            continue
+        if " " in term:
+            phrases.append(term)
+            continue
+        low = term.lower()
+        special = any(c.isupper() for c in term) or any(c.isdigit() for c in term)
+        if (len(term) >= 3 and special) or term in _TWO_LETTER_CLINICAL_ACRONYMS:
+            exact_cased[low] = term
+        if len(term) >= 7:
+            single[low] = term
+    return exact_cased, single, phrases
+
+
+def _case_is_ambiguous(canonical: str, word: str) -> bool:
+    """True when the word may be ordinary English instead of the acronym ('aids', 'map', 'as')."""
+    if word.isupper():
+        return False
+    return canonical.isupper() and canonical.isalpha() and (len(canonical) <= 4 or canonical.lower() in _AMBIGUOUS_ACRONYMS)
+
+
+def correct_text_with_glossary(text: str, terms: list[str]) -> tuple[str, list[tuple[str, str]]]:
+    """Lock the letter case of glossary terms (hfref becomes HFrEF). Words themselves are never replaced:
+
+    real terms can differ by two letters (thoracostomy and thoracotomy), so spelling is only suggested,
+    by suggest_spelling, for a person to decide.
+    """
+    exact_cased, _, phrases = _term_tables(terms)
+    replacements: list[tuple[str, str]] = []
+    cased = sorted((p for p in phrases if any(c.isupper() for c in p)), key=len, reverse=True)
+    if cased:
+        by_low = {re.sub(r"\s+", " ", p).lower(): p for p in cased}
+        pat = re.compile(r"\b(?:" + "|".join(re.escape(p).replace(r"\ ", r"\s+") for p in cased) + r")\b", re.IGNORECASE)
+
+        def _phrase(m: re.Match[str]) -> str:
+            found = m.group(0)
+            canonical = by_low.get(re.sub(r"\s+", " ", found).lower(), found)
+            if canonical != found:
+                replacements.append((found, canonical))
+            return canonical
+
+        text = pat.sub(_phrase, text)
+
+    def _word(m: re.Match[str]) -> str:
+        word = m.group(0)
+        canonical = exact_cased.get(word.lower())
+        if canonical is None or canonical == word or _case_is_ambiguous(canonical, word):
+            return word
+        replacements.append((word, canonical))
+        return canonical
+
+    return re.sub(r"\b[A-Za-z][A-Za-z0-9-]{1,}\b", _word, text), replacements
+
+
+def suggest_spelling(text: str, terms: list[str], cutoff: float = 0.88) -> list[tuple[str, str]]:
+    """Possible misspellings and acronyms, as (found, glossary term). Nothing is changed."""
+    exact_cased, single, _ = _term_tables(terms)
+    by_len: dict[int, list[str]] = {}
+    for low in single:
+        by_len.setdefault(len(low), []).append(low)
+    out: dict[str, str] = {}
+    for word in sorted(set(re.findall(r"\b[A-Za-z][A-Za-z0-9-]{1,}\b", text))):
+        low = word.lower()
+        canonical = exact_cased.get(low)
+        if canonical and canonical != word and len(canonical) > 2 and _case_is_ambiguous(canonical, word):
+            out[word] = canonical
+            continue
+        if len(word) < 7 or low in single or canonical:
+            continue
+        lw = len(low)
+        candidates = [c for n in range(max(7, lw - 2), lw + 3) for c in by_len.get(n, ()) if c[0] == low[0]]
+        for cand in difflib.get_close_matches(low, candidates, n=2, cutoff=max(cutoff, 0.89) if lw < 10 else cutoff):
+            if _conflicts_by_clinical_prefix(low, cand) or _is_inflection_variant(low, cand):
+                continue
+            if _spelling_sub(low, True) == _spelling_sub(cand, True):
+                continue  # the same word in British and American spelling
+            out[word] = single[cand]
+            break
+    return sorted(out.items())
 
 
 def cmd_correct(args: argparse.Namespace) -> int:
@@ -308,11 +370,17 @@ def cmd_correct(args: argparse.Namespace) -> int:
     fixed, changes = correct_text_with_glossary(raw, terms)
     if args.in_place:
         target.write_text(fixed, encoding="utf-8")
-    print(f"Glossary pass on {target.name}: {len(changes)} correction(s)")
+    suggestions = suggest_spelling(fixed, terms)
+    print(f"Glossary pass on {target.name}: {len(changes)} letter-case correction(s), {len(suggestions)} spelling suggestion(s)")
     for old, new in changes[:10]:
         print(f"  {old} -> {new}")
     if len(changes) > 10:
         print(f"  ... and {len(changes) - 10} more")
+    for old, new in suggestions:
+        print(f"  [CHECK] {old}: did you mean {new}? (not changed)")
+    mixed = mixed_spelling_warning(fixed)
+    if mixed:
+        print(f"  [CHECK] {mixed}")
     return 0
 
 

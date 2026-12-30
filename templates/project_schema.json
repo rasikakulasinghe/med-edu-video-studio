@@ -17,11 +17,24 @@
     "scenes"
   ],
   "properties": {
-    "schema_version": { "type": "string", "const": "1.0.0" },
-    "project_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$" },
-    "title": { "type": "string", "minLength": 1 },
-    "created_at": { "type": "string" },
-    "updated_at": { "type": "string" },
+    "schema_version": {
+      "type": "string",
+      "const": "1.0.0"
+    },
+    "project_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]*$"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "created_at": {
+      "type": "string"
+    },
+    "updated_at": {
+      "type": "string"
+    },
     "stage": {
       "type": "string",
       "enum": [
@@ -39,183 +52,790 @@
     "intake": {
       "type": "object",
       "properties": {
-        "has_script": { "type": "boolean" },
-        "has_audio": { "type": "boolean" },
-        "source_audio_files": { "type": "array", "items": { "type": "string" } },
-        "reference_files": { "type": "array", "items": { "type": "string" } },
-        "topic": { "type": "string" },
-        "target_level": { "type": "string", "default": "postgraduate" }
+        "has_script": {
+          "type": "boolean"
+        },
+        "has_audio": {
+          "type": "boolean"
+        },
+        "source_audio_files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "reference_files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "topic": {
+          "type": "string"
+        },
+        "target_level": {
+          "type": "string",
+          "default": "postgraduate"
+        }
       }
     },
     "video": {
       "type": "object",
-      "required": ["mode", "aspect_ratio", "width", "height", "fps", "target_duration_sec"],
+      "required": [
+        "mode",
+        "aspect_ratio",
+        "width",
+        "height",
+        "fps",
+        "target_duration_sec"
+      ],
       "properties": {
         "mode": {
           "type": "string",
-          "enum": ["motion_graphic", "still_image", "broll_clip", "3d_anatomy"]
+          "enum": [
+            "motion_graphic",
+            "still_image",
+            "broll_clip",
+            "3d_anatomy"
+          ]
         },
-        "scene_style": { "type": "string" },
-        "delivery_format": { "type": "string", "default": "capcut_clip" },
+        "scene_style": {
+          "type": "string"
+        },
+        "delivery_format": {
+          "type": "string",
+          "default": "capcut_clip"
+        },
         "engines_3d": {
           "type": "array",
           "items": {
             "type": "string",
-            "enum": ["open_mesh_threejs", "procedural_threejs", "blender_bpy"]
+            "enum": [
+              "open_mesh_threejs",
+              "procedural_threejs",
+              "blender_bpy"
+            ]
           }
         },
-        "aspect_ratio": { "type": "string", "enum": ["16:9", "9:16", "1:1"] },
-        "resolution": { "type": "string", "enum": ["720p", "1080p", "4k"], "default": "1080p" },
-        "width": { "type": "integer", "minimum": 480 },
-        "height": { "type": "integer", "minimum": 480 },
-        "fps": { "type": "integer", "enum": [24, 30, 60] },
-        "target_duration_sec": { "type": "number", "minimum": 1, "maximum": 3600 },
-        "measured_duration_sec": { "type": ["number", "null"] }
+        "aspect_ratio": {
+          "type": "string",
+          "enum": [
+            "16:9",
+            "9:16",
+            "1:1"
+          ]
+        },
+        "resolution": {
+          "type": "string",
+          "enum": [
+            "720p",
+            "1080p",
+            "4k"
+          ],
+          "default": "1080p"
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 480
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 480
+        },
+        "fps": {
+          "type": "integer",
+          "enum": [
+            24,
+            30,
+            60
+          ]
+        },
+        "target_duration_sec": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 3600
+        },
+        "measured_duration_sec": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
       }
     },
     "audio": {
       "type": "object",
-      "required": ["sound_mode"],
+      "required": [
+        "sound_mode"
+      ],
       "properties": {
         "sound_mode": {
           "type": "string",
-          "enum": ["silent", "narration_only", "narration_sfx_music"]
+          "enum": [
+            "silent",
+            "narration_only",
+            "narration_sfx_music",
+            "music_only"
+          ]
         },
         "background_music": {
           "type": "string",
-          "enum": ["none", "ambient_bed", "custom"],
+          "enum": [
+            "none",
+            "ambient_bed",
+            "custom"
+          ],
           "default": "none"
         },
-        "custom_music_path": { "type": ["string", "null"] },
+        "custom_music_path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "event_sfx": {
           "type": "string",
-          "enum": ["none", "visual_only", "subtle_clinical", "custom"],
+          "enum": [
+            "none",
+            "visual_only",
+            "subtle_clinical",
+            "custom"
+          ],
           "default": "none"
         },
-        "custom_sfx_path": { "type": ["string", "null"] },
+        "custom_sfx_path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "tts_provider": {
           "type": "string",
-          "enum": ["none", "user_upload", "kokoro", "gemini", "elevenlabs"]
+          "enum": [
+            "none",
+            "user_upload",
+            "kokoro",
+            "gemini",
+            "elevenlabs"
+          ]
         },
-        "voice_id": { "type": "string" },
-        "target_lufs": { "type": "number", "default": -14.0 },
-        "voice_wav": { "type": ["string", "null"] },
-        "words_json": { "type": ["string", "null"] }
+        "voice_id": {
+          "type": "string"
+        },
+        "target_lufs": {
+          "type": "number",
+          "default": -14.0
+        },
+        "voice_wav": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "words_json": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "voice_for": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Fingerprint of the narration this voice was made for."
+        }
       }
     },
     "subtitles": {
       "type": "object",
-      "required": ["mode"],
+      "required": [
+        "mode"
+      ],
       "properties": {
         "mode": {
           "type": "string",
-          "enum": ["off", "burned_in", "soft_srt_vtt", "both"]
+          "enum": [
+            "off",
+            "burned_in",
+            "soft_srt_vtt",
+            "both"
+          ]
         },
-        "glossary_lock": { "type": "boolean", "default": true },
-        "max_chars_per_line": { "type": "integer", "default": 42 },
-        "max_lines": { "type": "integer", "default": 2 }
+        "glossary_lock": {
+          "type": "boolean",
+          "default": true
+        },
+        "max_chars_per_line": {
+          "type": "integer",
+          "default": 42
+        },
+        "max_lines": {
+          "type": "integer",
+          "default": 2
+        },
+        "spelling": {
+          "type": "string",
+          "enum": [
+            "keep",
+            "british",
+            "american"
+          ],
+          "default": "keep"
+        },
+        "built_for": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
       }
     },
     "clinical": {
       "type": "object",
-      "required": ["specialty", "accuracy_policy"],
+      "required": [
+        "specialty",
+        "accuracy_policy"
+      ],
       "properties": {
-        "specialty": { "type": "string" },
+        "specialty": {
+          "type": "string"
+        },
         "accuracy_policy": {
           "type": "string",
           "const": "user_first_with_evidence_fallback"
         },
-        "show_on_screen_citations": { "type": "boolean", "default": true },
-        "show_medical_disclaimer": { "type": "boolean", "default": true },
-        "terminology_standard": { "type": "string", "default": "Terminologia Anatomica / INN" }
+        "show_on_screen_citations": {
+          "type": "boolean",
+          "default": true
+        },
+        "show_medical_disclaimer": {
+          "type": "boolean",
+          "default": true
+        },
+        "terminology_standard": {
+          "type": "string",
+          "default": "Terminologia Anatomica / INN"
+        }
       }
     },
-    "brand_kit": { "type": "string" },
+    "brand_kit": {
+      "type": "string"
+    },
     "gates": {
       "type": "object",
-      "required": ["idea_approved", "storyboard_approved"],
+      "required": [
+        "idea_approved",
+        "storyboard_approved"
+      ],
       "properties": {
-        "idea_approved": { "type": "boolean" },
-        "selected_idea_title": { "type": ["string", "null"] },
-        "selected_treatment": { "type": ["string", "null"] },
-        "storyboard_approved": { "type": "boolean" },
-        "storyboard_approved_at": { "type": ["string", "null"] }
+        "idea_approved": {
+          "type": "boolean"
+        },
+        "selected_idea_title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "selected_treatment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "storyboard_approved": {
+          "type": "boolean"
+        },
+        "storyboard_approved_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "approved_scenes": {
+          "type": "object",
+          "description": "Content fingerprint of every scene the user approved.",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
       }
     },
     "scenes": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["scene_id", "title", "start_sec", "duration_sec", "visual_directive"],
+        "required": [
+          "scene_id",
+          "title",
+          "start_sec",
+          "duration_sec",
+          "visual_directive"
+        ],
         "properties": {
-          "scene_id": { "type": "string", "pattern": "^S[0-9]{2,3}$" },
-          "chapter": { "type": "string" },
-          "title": { "type": "string" },
-          "start_sec": { "type": "number", "minimum": 0 },
-          "duration_sec": { "type": "number", "minimum": 1 },
-          "narration": { "type": "string" },
-          "on_screen_text": { "type": "string" },
-          "subtitle_text": { "type": "string" },
-          "clinical_teaching_point": { "type": "string" },
-          "visual_directive": { "type": "string" },
-          "engine_override": { "type": ["string", "null"] },
-          "anatomy_preset": {
-            "type": ["string", "null"],
-            "enum": ["heart", "vessel", "biliary", "brain", "kidney", "nephron", "lung", "synapse", "neuron", "cell", null]
+          "scene_id": {
+            "type": "string",
+            "pattern": "^S[0-9]{2,3}$"
           },
-          "asset_path": { "type": ["string", "null"] },
-          "asset_source": { "type": "string" },
-          "callouts": { "type": "array", "items": { "type": "string" } },
-          "citation_tag": { "type": ["string", "null"] },
-          "fade_edges": { "type": "boolean", "default": false },
+          "chapter": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "start_sec": {
+            "type": "number",
+            "minimum": 0
+          },
+          "duration_sec": {
+            "type": "number",
+            "minimum": 1
+          },
+          "narration": {
+            "type": "string"
+          },
+          "on_screen_text": {
+            "type": "string"
+          },
+          "subtitle_text": {
+            "type": "string"
+          },
+          "clinical_teaching_point": {
+            "type": "string"
+          },
+          "visual_directive": {
+            "type": "string"
+          },
+          "engine_override": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "anatomy_preset": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "heart",
+              "vessel",
+              "biliary",
+              "brain",
+              "kidney",
+              "lung",
+              "synapse",
+              "cell",
+              null
+            ]
+          },
+          "asset_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "asset_source": {
+            "type": "string"
+          },
+          "callouts": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "text"
+                  ],
+                  "properties": {
+                    "text": {
+                      "type": "string"
+                    },
+                    "anchor": {
+                      "description": "[x, y] fractions of a picture or clip; in 3D a structure name or [x, y, z].",
+                      "oneOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 3
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "citation_tag": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fade_edges": {
+            "type": "boolean",
+            "default": false
+          },
           "motion": {
-            "type": ["string", "null"],
-            "enum": ["orbit", "static", "pulse", "turntable", null]
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "orbit",
+              "static",
+              "pulse",
+              "turntable",
+              "gentle_zoom",
+              null
+            ]
           },
           "camera": {
-            "type": ["object", "null"],
+            "type": [
+              "object",
+              "null"
+            ],
             "properties": {
               "view": {
                 "type": "string",
-                "enum": ["anterior", "posterior", "left_lateral", "right_lateral", "superior", "inferior", "oblique"]
+                "enum": [
+                  "anterior",
+                  "posterior",
+                  "left_lateral",
+                  "right_lateral",
+                  "superior",
+                  "inferior",
+                  "oblique"
+                ]
               },
-              "distance": { "type": "number", "minimum": 0.5, "maximum": 25.0 },
-              "elevation": { "type": "number" },
-              "orbit_deg": { "type": "number" },
-              "target": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }
+              "distance": {
+                "type": "number",
+                "minimum": 0.5,
+                "maximum": 25.0
+              },
+              "elevation": {
+                "type": "number",
+                "description": "Older projects only; use elevation_deg."
+              },
+              "orbit_deg": {
+                "type": "number"
+              },
+              "target": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "elevation_deg": {
+                "type": "number",
+                "minimum": -90,
+                "maximum": 90
+              }
             }
           },
           "cutaway": {
-            "type": ["object", "null"],
+            "type": [
+              "object",
+              "null"
+            ],
             "properties": {
-              "enabled": { "type": "boolean", "default": false },
-              "axis": { "type": "string", "enum": ["x", "y", "z"], "default": "x" },
-              "start": { "type": "number", "default": 1.6 },
-              "end": { "type": "number", "default": 0.0 },
-              "target_meshes": { "type": "array", "items": { "type": "string" } }
+              "enabled": {
+                "type": "boolean",
+                "default": false
+              },
+              "axis": {
+                "type": "string",
+                "enum": [
+                  "x",
+                  "y",
+                  "z"
+                ],
+                "default": "x"
+              },
+              "start": {
+                "type": "number"
+              },
+              "end": {
+                "type": "number",
+                "default": 0.0
+              },
+              "target_meshes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
             }
           },
           "model_rotation": {
-            "type": ["array", "null"],
-            "items": { "type": "number" },
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number"
+            },
             "minItems": 3,
             "maxItems": 3
           },
-          "preserve_scale": { "type": "boolean", "default": false },
-          "scale_factor": { "type": ["number", "null"] },
-          "scale_bar": { "type": ["string", "null"] },
-          "custom_scene_script": { "type": ["string", "null"] },
-          "preview_image": { "type": ["string", "null"] },
-          "content_hash": { "type": ["string", "null"] },
-          "rendered_hash": { "type": ["string", "null"] },
+          "preserve_scale": {
+            "type": "boolean",
+            "default": false
+          },
+          "scale_factor": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "scale_bar": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A length such as \"10 mm\" (needs model_units), measured on the model."
+          },
+          "custom_scene_script": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "preview_image": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "content_hash": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rendered_hash": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "render_status": {
             "type": "string",
-            "enum": ["pending", "previewed", "rendered", "failed"],
+            "enum": [
+              "pending",
+              "previewed",
+              "rendered",
+              "failed"
+            ],
             "default": "pending"
           },
-          "chunk_path": { "type": ["string", "null"] }
+          "chunk_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "heart_rate_bpm": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 20,
+            "maximum": 250
+          },
+          "model_units": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "mm",
+              "cm",
+              "m",
+              "um",
+              "nm",
+              null
+            ]
+          },
+          "frame": {
+            "type": "boolean",
+            "default": true,
+            "description": "false: the picture fills the video, without title and labels."
+          },
+          "fit": {
+            "type": "string",
+            "enum": [
+              "contain",
+              "cover"
+            ],
+            "default": "contain"
+          },
+          "focus": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "focus_zoom": {
+            "type": "number",
+            "minimum": 1
+          },
+          "loop_clip": {
+            "type": "boolean",
+            "default": false
+          },
+          "graphic": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Data of a motion graphic; see references/mode_motion_graphic.md.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "line_chart",
+                  "loop_chart",
+                  "bar_chart",
+                  "pathway",
+                  "algorithm",
+                  "table"
+                ]
+              },
+              "x": {
+                "type": "object",
+                "required": [
+                  "label",
+                  "unit"
+                ],
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "unit": {
+                    "type": "string"
+                  },
+                  "min": {
+                    "type": "number"
+                  },
+                  "max": {
+                    "type": "number"
+                  }
+                }
+              },
+              "y": {
+                "type": "object",
+                "required": [
+                  "label",
+                  "unit"
+                ],
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "unit": {
+                    "type": "string"
+                  },
+                  "min": {
+                    "type": "number"
+                  },
+                  "max": {
+                    "type": "number"
+                  }
+                }
+              },
+              "series": {
+                "type": "array"
+              },
+              "markers": {
+                "type": "array"
+              },
+              "bars": {
+                "type": "array"
+              },
+              "error_label": {
+                "type": "string"
+              },
+              "steps": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 8
+              },
+              "nodes": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12
+              },
+              "edges": {
+                "type": "array"
+              },
+              "columns": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 5
+              },
+              "rows": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 8
+              }
+            }
+          },
+          "render_engine": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fallback_used": {
+            "type": "boolean"
+          },
+          "accept_fallback": {
+            "type": "boolean",
+            "description": "The user agreed to a text card for this scene."
+          },
+          "voice_sec": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number"
+            },
+            "description": "Start and end of the speech inside the scene."
+          },
+          "preview_hash": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
         }
       }
+    },
+    "mastered_for": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Fingerprint of the scenes, voice and subtitles inside output/final.mp4."
     }
   }
 }

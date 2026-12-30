@@ -13,14 +13,24 @@ from pathlib import Path
 from typing import Any
 
 from common import (
+    SILENCE_DB,
+    VOICE_MODES,
+    approval_problem,
+    audio_peak_db,
     contrast_ratio,
+    delivery_fingerprint,
     load_brand_kit,
     load_json,
     load_project,
     load_ttf_font,
+    probe_media_duration,
     save_project,
+    subtitle_fingerprint,
+    unresolved_markers,
+    voice_problem,
     which_any,
 )
+from storyboard_checks import validate_storyboard
 
 
 def ffprobe_streams(ffprobe: str, mp4: Path) -> dict[str, Any]:
@@ -228,9 +238,34 @@ def main() -> int:
 
     sb_path = project_dir / "storyboard.json"
     scenes = load_json(sb_path).get("scenes", []) if sb_path.exists() else project.get("scenes", [])
+    sb_errors, sb_warnings = validate_storyboard(project, scenes, project_dir)
+    if sb_errors:
+        for err in sb_errors:
+            print(f"  [FAIL] {err}")
+        print("QA RESULT: FAIL")
+        return 1
+    warnings.extend(sb_warnings)
     expected_dur = sum(float(s["duration_sec"]) for s in scenes)
-    if expected_dur > 0 and abs(actual_dur - expected_dur) > 0.75:
-        warnings.append(f"Duration drift: final={actual_dur:.2f}s vs scenes sum={expected_dur:.2f}s")
+    drift = abs(actual_dur - expected_dur)
+    if drift > 0.4:
+        (failures if drift > 1.0 else warnings).append(f"Duration drift: final={actual_dur:.2f}s vs scenes sum={expected_dur:.2f}s")
+
+    approval = approval_problem(project, scenes, project_dir)
+    if approval:
+        failures.append(f"The storyboard is not approved as it stands: {approval}.")
+    if project.get("mastered_for") != delivery_fingerprint(project, scenes, project_dir):
+        failures.append("final.mp4 is older than the storyboard, voice, subtitles or sound settings. Run skill_ops.py --resume.")
+    cards = [str(s.get("scene_id")) for s in scenes if s.get("fallback_used") and not s.get("accept_fallback")]
+    if cards:
+        failures.append(
+            f"{', '.join(cards)}: plain text card instead of the planned picture. Install or fix the engine and render again, "
+            "or render with --accept-fallback if the user agreed to cards."
+        )
+    accepted = [str(s.get("scene_id")) for s in scenes if s.get("fallback_used") and s.get("accept_fallback")]
+    if accepted:
+        warnings.append(f"{', '.join(accepted)}: plain text card, accepted by the user. Say so when delivering.")
+    for name, count in unresolved_markers(project_dir).items():
+        failures.append(f"{name} still has {count} TODO / TBD / UNVERIFIED marker(s). Check the facts or remove the claims.")
 
     sound_mode = project["audio"]["sound_mode"]
     lufs = None
@@ -257,8 +292,21 @@ def main() -> int:
                 warnings.append(f"CapCut audio recommendation: got {a_sr}Hz/{a_ch}ch, prefer 48000Hz stereo AAC.")
             lufs = measure_lufs(ffmpeg, final_mp4)
             target_lufs = float(project["audio"].get("target_lufs", -14.0))
-            if lufs is not None and abs(lufs - target_lufs) > 2.0:
-                warnings.append(f"Audio loudness {lufs:.1f} LUFS deviates from target {target_lufs:.1f} ± 2.0 LUFS.")
+            peak = audio_peak_db(final_mp4)
+            cues_only = sound_mode == "music_only" and project["audio"].get("background_music", "none") == "none"
+            if peak is None or peak < SILENCE_DB:
+                failures.append(f"Sound mode is '{sound_mode}' but the audio track is silent.")
+            elif lufs is not None and not cues_only and abs(lufs - target_lufs) > 2.0:
+                (failures if abs(lufs - target_lufs) > 6.0 else warnings).append(
+                    f"Audio loudness {lufs:.1f} LUFS is off the target of {target_lufs:.1f} ± 2.0 LUFS."
+                )
+        if sound_mode in VOICE_MODES:
+            problem = voice_problem(project, scenes, project_dir)
+            if problem:
+                failures.append(problem[0].upper() + problem[1:] + ".")
+            voice_dur = probe_media_duration(project_dir / "build" / "voice.wav")
+            if voice_dur is not None and voice_dur > actual_dur + 0.25:
+                failures.append(f"The last {voice_dur - actual_dur:.1f} s of the voice are cut off (voice {voice_dur:.1f} s, video {actual_dur:.1f} s).")
 
     sub_mode = project["subtitles"]["mode"]
     if sub_mode in ("soft_srt_vtt", "both"):
@@ -279,12 +327,15 @@ def main() -> int:
     if accent_ratio < 3.0:
         warnings.append(f"Brand accent contrast {accent_ratio}:1 is below WCAG AA graphical minimum 3.0:1")
 
-    for doc_name in ("clinical_facts.md", "assets_license.md"):
-        doc_path = project_dir / doc_name
-        if doc_path.exists():
-            markers = re.findall(r"\b(TODO|UNVERIFIED|TBD)\b", doc_path.read_text(encoding="utf-8"), re.IGNORECASE)
-            if markers:
-                warnings.append(f"{doc_name} has {len(markers)} unresolved marker(s) (TODO/UNVERIFIED/TBD).")
+    if sub_mode != "off":
+        if project["subtitles"].get("built_for") != subtitle_fingerprint(project, scenes):
+            failures.append("The subtitles are older than the storyboard. Run subtitle_engine.py and audio_master.py again.")
+        checks_path = project_dir / "build" / "subtitle_checks.txt"
+        if checks_path.exists():
+            lines = checks_path.read_text(encoding="utf-8").splitlines()
+            warnings.extend(f"Subtitles: {ln}" for ln in lines[:8])
+            if len(lines) > 8:
+                warnings.append(f"Subtitles: {len(lines) - 8} more check(s) in build/subtitle_checks.txt.")
 
     sheet_path = project_dir / "build" / "contact_sheet_final.jpg"
     sampled, black_frames = build_contact_sheet(ffmpeg, final_mp4, actual_dur, sheet_path)
@@ -307,11 +358,12 @@ def main() -> int:
         print(f"  [FAIL] {f}")
 
     if failures:
+        print("QA RESULT: FAIL")
         return 1
 
     project["stage"] = "qa_passed"
     save_project(project_dir, project)
-    print("QA RESULT: PASS")
+    print("QA RESULT: PASS" + (" (with warnings)" if warnings else ""))
     return 0
 
 

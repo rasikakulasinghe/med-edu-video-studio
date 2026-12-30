@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import sys
 import time
 import urllib.error
@@ -18,7 +19,8 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from common import is_offline_mode, unique_dest_path
+from common import is_offline_mode, mesh_companion_refs, unique_dest_path
+from storyboard_checks import IMAGE_EXTS, MESH_EXTS, VIDEO_EXTS
 
 USER_AGENT = "med-edu-video-studio/1.0 (Postgraduate Medical Education Skill)"
 _RASTER_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".tif", ".tiff"}
@@ -121,11 +123,51 @@ def append_license_log(project_dir: Path, scene_id: str, asset_rel: str, provide
         fh.write(row + "\n")
 
 
+def stl_to_obj(src: Path, dst: Path) -> int:
+    """Convert a binary or ASCII STL to OBJ, joining shared corners so the surface shades smoothly. Returns the triangle count."""
+    data = src.read_bytes()
+    corners: list[tuple[float, float, float]] = []
+    count = struct.unpack_from("<I", data, 80)[0] if len(data) >= 84 else -1
+    if count > 0 and len(data) >= 84 + count * 50:
+        for i in range(count):
+            v = struct.unpack_from("<9f", data, 84 + i * 50 + 12)
+            corners += [v[0:3], v[3:6], v[6:9]]  # type: ignore[list-item]
+    else:
+        num = r"([-+\d.eE]+)"
+        for m in re.finditer(rf"vertex\s+{num}\s+{num}\s+{num}", data.decode("utf-8", errors="ignore")):
+            corners.append((float(m[1]), float(m[2]), float(m[3])))
+    if not corners or len(corners) % 3:
+        raise ValueError(f"{src.name} is not a readable STL file.")
+    index: dict[tuple[float, float, float], int] = {}
+    faces: list[str] = []
+    for i in range(0, len(corners), 3):
+        ids = [index.setdefault(c, len(index) + 1) for c in corners[i : i + 3]]
+        if len(set(ids)) == 3:
+            faces.append("f {} {} {}".format(*ids))
+    name = re.sub(r"[^A-Za-z0-9_-]+", "_", src.stem) or "model"
+    lines = [f"o {name}", *(f"v {x:.6g} {y:.6g} {z:.6g}" for x, y, z in index), "s 1", *faces]
+    dst.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return len(faces)
+
+
+_KIND_EXTS = {"stills": IMAGE_EXTS, "broll": VIDEO_EXTS, "meshes": MESH_EXTS | {".stl"}}
+
+
 def stage_local_asset(project_dir: Path, src: Path, kind: str) -> tuple[Path, list[str]]:
     """Stage a local asset without silent overwrites; copies companion .bin/.mtl/textures for .gltf/.obj."""
     target_dir = project_dir / "assets" / kind
     target_dir.mkdir(parents=True, exist_ok=True)
     companions_copied: list[str] = []
+    if src.suffix.lower() not in _KIND_EXTS.get(kind, {src.suffix.lower()}):
+        raise ValueError(f"'{src.suffix}' files cannot be used as {kind}; expected {', '.join(sorted(_KIND_EXTS[kind]))}.")
+
+    if kind == "meshes" and src.suffix.lower() == ".stl":
+        bundle_dir = target_dir / src.stem
+        bundle_dir.mkdir(parents=True, exist_ok=True)
+        dst = bundle_dir / f"{src.stem}.obj"
+        n = stl_to_obj(src, dst)
+        print(f"Converted {src.name} to OBJ ({n} triangles). STL has no units: set model_units in the scene if you know them.")
+        return dst, companions_copied
 
     if kind == "meshes" and src.suffix.lower() in {".gltf", ".obj"}:
         bundle_dir = target_dir / src.stem
@@ -134,34 +176,8 @@ def stage_local_asset(project_dir: Path, src: Path, kind: str) -> tuple[Path, li
         if src.resolve() != dst.resolve():
             shutil.copy2(src, dst)
 
-        # Stage referenced/companion files for .gltf (buffers/images) or .obj (.mtl + textures)
-        referenced: set[str] = set()
-        if src.suffix.lower() == ".gltf":
-            try:
-                gdata = json.loads(src.read_text(encoding="utf-8"))
-                for group in ("buffers", "images"):
-                    for entry in gdata.get(group, []) or []:
-                        uri = entry.get("uri", "")
-                        if uri and not uri.startswith("data:") and "://" not in uri:
-                            referenced.add(uri)
-            except Exception:
-                pass
-        elif src.suffix.lower() == ".obj":
-            try:
-                for line in src.read_text(encoding="utf-8", errors="ignore").splitlines():
-                    if line.strip().lower().startswith("mtllib "):
-                        mtl_name = line.strip().split(None, 1)[1].strip()
-                        referenced.add(mtl_name)
-                        mtl_src = (src.parent / mtl_name).resolve()
-                        if mtl_src.is_file():
-                            for mline in mtl_src.read_text(encoding="utf-8", errors="ignore").splitlines():
-                                parts = mline.strip().split(None, 1)
-                                if len(parts) == 2 and parts[0].lower().startswith("map_"):
-                                    referenced.add(parts[1].strip())
-            except Exception:
-                pass
-
-        for rel_ref in sorted(referenced):
+        # Bring the buffers, material libraries and textures the model refers to
+        for rel_ref in mesh_companion_refs(src):
             ref_clean = Path(rel_ref)
             if ref_clean.is_absolute() or ".." in ref_clean.parts:
                 continue
@@ -327,32 +343,25 @@ def generate_runway_clip(
     ratio = "720:1280" if aspect == "9:16" else ("960:960" if aspect == "1:1" else "1280:720")
     dur = 10 if duration >= 8 else 5
 
-    if image_file:
-        img_path = Path(image_file).resolve()
-        if not img_path.is_file():
-            raise FileNotFoundError(f"Reference image not found: {img_path}")
-        print(
-            "WARNING (PHI Check): Uploading local image to external Runway API — confirm all patient PHI/DICOM headers are removed.",
-            file=sys.stderr,
-        )
-        mime = "image/jpeg" if img_path.suffix.lower() in {".jpg", ".jpeg"} else "image/png"
-        data_uri = f"data:{mime};base64,{base64.b64encode(img_path.read_bytes()).decode('ascii')}"
-        endpoint = "https://api.dev.runwayml.com/v1/image_to_video"
-        payload: dict[str, Any] = {
-            "model": "gen4_turbo",
-            "promptImage": data_uri,
-            "promptText": prompt,
-            "ratio": ratio,
-            "duration": dur,
-        }
-    else:
-        endpoint = "https://api.dev.runwayml.com/v1/text_to_video"
-        payload = {
-            "model": "gen4_turbo",
-            "promptText": prompt,
-            "ratio": ratio,
-            "duration": dur,
-        }
+    if not image_file:
+        raise RuntimeError("Runway gen4_turbo animates an image and cannot work from text alone. Give the first frame with --file <image>.")
+    img_path = Path(image_file).resolve()
+    if not img_path.is_file():
+        raise FileNotFoundError(f"Reference image not found: {img_path}")
+    print(
+        "WARNING (PHI Check): Uploading local image to external Runway API — confirm all patient PHI/DICOM headers are removed.",
+        file=sys.stderr,
+    )
+    mime = "image/jpeg" if img_path.suffix.lower() in {".jpg", ".jpeg"} else "image/png"
+    data_uri = f"data:{mime};base64,{base64.b64encode(img_path.read_bytes()).decode('ascii')}"
+    endpoint = "https://api.dev.runwayml.com/v1/image_to_video"
+    payload: dict[str, Any] = {
+        "model": "gen4_turbo",
+        "promptImage": data_uri,
+        "promptText": prompt,
+        "ratio": ratio,
+        "duration": dur,
+    }
 
     created = http_post_json(endpoint, payload, headers=headers)
     task_id = created.get("id")
@@ -470,7 +479,11 @@ def main() -> int:
         if not src.is_file():
             print(f"ERROR: Local asset file not found: {src}", file=sys.stderr)
             return 2
-        dst, companions = stage_local_asset(project_dir, src, args.kind)
+        try:
+            dst, companions = stage_local_asset(project_dir, src, args.kind)
+        except ValueError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
         rel = str(dst.relative_to(project_dir))
         append_license_log(project_dir, args.scene, rel, "user_upload", args.license, args.attribution)
         print(f"Registered asset: {rel}" + (f" (+{len(companions)} companion file(s))" if companions else ""))

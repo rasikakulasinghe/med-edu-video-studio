@@ -4,13 +4,39 @@
 from __future__ import annotations
 
 import argparse
+import re
+import subprocess
 import sys
 import textwrap
 from pathlib import Path
 from typing import Any
 
-from clinical_glossary import correct_text_with_glossary
-from common import load_brand_kit, load_json, load_project
+from clinical_glossary import apply_spelling, correct_text_with_glossary, mixed_spelling_warning, suggest_spelling
+from common import (
+    gate_2_blocked,
+    load_brand_kit,
+    load_json,
+    load_project,
+    save_project,
+    subtitle_fingerprint,
+    which_any,
+)
+from overlay import _runs, uncovered_chars
+from storyboard_checks import validate_storyboard
+
+NBSP = "\u00a0"
+# Subtitle guidelines for adults allow about 17 to 20 characters a second.
+MAX_CHARS_PER_SEC = 20.0
+_UNITS = (
+    r"(?:mmHg|mm|cm2|cm|m2|µm|μm|um|nm|m|kg|mg|µg|μg|mcg|ng|pg|g|mL|dL|L|ml|l|mmol|µmol|μmol|nmol|pmol|mol|mEq|IU|U|units?|"
+    r"ms|sec|s|min|h|hours?|days?|weeks?|months?|years?|bpm|Hz|kHz|MHz|kPa|Pa|cmH2O|°C|°F|%|mSv|Gy|kcal|kJ|J|mV|V|mA)"
+)
+
+
+def keep_values_together(text: str) -> str:
+    """Join numbers to their unit and comparison sign, so '5 mg' never breaks over two lines or two cues."""
+    text = re.sub(r"(\d)\s+(?=" + _UNITS + r"(?:\b|/|(?<=%)|$))", r"\1" + NBSP, text)
+    return re.sub(r"([<>≤≥=±~≈])\s+(?=[\d.])", r"\1" + NBSP, text)
 
 
 def fmt_srt_time(seconds: float) -> str:
@@ -51,6 +77,42 @@ def _escape_ass_line(line: str) -> str:
     return line.replace("\\", r"\\").replace("{", "(").replace("}", ")")
 
 
+_ASS_FAMILY = {"NotoSansSinhala": "Noto Sans Sinhala", "NotoSansTamil": "Noto Sans Tamil", "NotoSansMath": "Noto Sans Math"}
+
+
+def _ass_text(line: str) -> str:
+    """Escape a caption line, naming the font for scripts that the caption font lacks."""
+    out = []
+    for piece, path in _runs(line, False):
+        family = _ASS_FAMILY.get(Path(path).stem.split("-")[0])
+        clean = _escape_ass_line(piece)
+        out.append(f"{{\\fn{family}}}{clean}{{\\r}}" if family else clean)
+    return "".join(out)
+
+
+def caption_font(wanted: str) -> str:
+    """Use the brand's font when this machine has it, otherwise the bundled Noto Sans."""
+    fc = which_any("fc-list")
+    if fc and re.fullmatch(r"[A-Za-z0-9 _-]{1,60}", wanted or ""):
+        res = subprocess.run([fc, wanted, "family"], capture_output=True, text=True)
+        if res.returncode == 0 and res.stdout.strip():
+            return wanted
+    return "Noto Sans"
+
+
+def reading_speed_warnings(cues: list[dict[str, Any]]) -> list[str]:
+    out = []
+    for i, cue in enumerate(cues, 1):
+        chars = len(" ".join(cue["lines"]))
+        rate = chars / max(0.05, cue["end"] - cue["start"])
+        if chars > 12 and rate > MAX_CHARS_PER_SEC:
+            out.append(
+                f"Caption {i} ({cue['start']:.1f} s) needs {rate:.0f} characters a second; most people read up to "
+                f"{MAX_CHARS_PER_SEC:.0f}. Lengthen the scene or shorten: \"{' '.join(cue['lines'])[:50]}\""
+            )
+    return out
+
+
 def _word_aligned_span(
     words_in_scene: list[dict[str, Any]],
     word_offset: int,
@@ -71,6 +133,7 @@ def build_cues_from_scenes(
     glossary_terms: list[str],
     lock_glossary: bool,
     word_timings: list[dict[str, Any]] | None = None,
+    spelling: str = "keep",
 ) -> tuple[list[dict[str, Any]], int]:
     cues: list[dict[str, Any]] = []
     corrections = 0
@@ -83,11 +146,18 @@ def build_cues_from_scenes(
         if lock_glossary and glossary_terms:
             raw, changes = correct_text_with_glossary(raw, glossary_terms)
             corrections += len(changes)
+        raw = keep_values_together(apply_spelling(raw, spelling))
         start = float(sc["start_sec"])
         dur = max(0.2, float(sc["duration_sec"]))
         scene_end = start + dur
+        window = sc.get("voice_sec")
+        if isinstance(window, (list, tuple)) and len(window) == 2 and sc.get("narration"):
+            # A generated voice is placed inside its scene; captions follow the speech, not the silence around it.
+            scene_start, start = start, start + float(window[0])
+            dur = max(0.2, min(scene_end, scene_start + float(window[1]) + 0.3) - start)
+            scene_end = start + dur
 
-        wrapped_all = textwrap.wrap(raw, width=max_chars)
+        wrapped_all = textwrap.wrap(raw, width=max_chars, break_on_hyphens=False)
         groups = [wrapped_all[i : i + max_lines] for i in range(0, len(wrapped_all), max_lines)]
         if not groups:
             continue
@@ -131,6 +201,8 @@ def build_cues_from_scenes(
     for i in range(len(cues) - 1):
         if cues[i]["end"] >= cues[i + 1]["start"]:
             cues[i]["end"] = round(max(cues[i]["start"] + 0.05, cues[i + 1]["start"] - 0.02), 3)
+    for cue in cues:
+        cue["lines"] = [line.replace(NBSP, " ") for line in cue["lines"]]
 
     return cues, corrections
 
@@ -138,6 +210,10 @@ def build_cues_from_scenes(
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build glossary-locked medical subtitles (.srt, .vtt, .ass).")
     parser.add_argument("project_dir")
+    parser.add_argument(
+        "--spelling", choices=["keep", "british", "american"],
+        help="Spelling of the subtitles (remembered). 'keep' leaves the author's words alone.",
+    )
     args = parser.parse_args()
 
     project_dir = Path(args.project_dir).resolve()
@@ -152,6 +228,10 @@ def main() -> int:
     if mode == "off":
         print("Subtitles disabled (mode=off); nothing to generate.")
         return 0
+
+    if args.spelling:
+        sub_cfg["spelling"] = args.spelling
+    spelling = sub_cfg.get("spelling", "keep")
 
     brand = load_brand_kit(project_dir)
     glossary_path = project_dir / "glossary.json"
@@ -169,14 +249,29 @@ def main() -> int:
     if not scenes:
         print("ERROR: No scenes found in storyboard.json or project.json.", file=sys.stderr)
         return 2
+    errors, _ = validate_storyboard(project, scenes, project_dir, need_media=False)
+    if errors:
+        print("ERROR: storyboard.json has problems to fix:\n  - " + "\n  - ".join(errors), file=sys.stderr)
+        return 2
+    if gate_2_blocked(project, scenes, project_dir):
+        return 3
+    cursor = 0.0
+    for sc in scenes:
+        sc["start_sec"] = round(cursor, 3)
+        cursor += float(sc["duration_sec"])
 
     max_chars = int(sub_cfg.get("max_chars_per_line", 42))
     max_lines = int(sub_cfg.get("max_lines", 2))
     lock_glossary = bool(sub_cfg.get("glossary_lock", True))
 
     cues, corrections = build_cues_from_scenes(
-        scenes, max_chars, max_lines, terms, lock_glossary, word_timings=word_timings
+        scenes, max_chars, max_lines, terms, lock_glossary, word_timings=word_timings, spelling=spelling
     )
+
+    everything = " ".join(" ".join(c["lines"]) for c in cues)
+    if mode in {"burned_in", "both"} and uncovered_chars(everything):
+        print(f"ERROR: no available font can draw these caption characters: {uncovered_chars(everything)[:20]}", file=sys.stderr)
+        return 2
 
     out_dir = project_dir / "output"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -204,7 +299,7 @@ def main() -> int:
     is_vertical = aspect == "9:16"
     # Scale ASS typography and margins cleanly across 720p, 1080p, 4K, and 1:1
     scale = min(w, h) / 1080.0
-    font_name = brand.get("typography", {}).get("body_font", "Inter")
+    font_name = caption_font(str(brand.get("typography", {}).get("body_font", "Inter")))
     base_font = 48 if is_vertical else (42 if aspect == "1:1" else 44)
     font_size = max(20, int(round(base_font * scale)))
     outline_px = max(6, int(round(12 * scale)))
@@ -229,7 +324,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     ass_events = []
     for cue in cues:
-        text_escaped = "\\N".join(_escape_ass_line(line) for line in cue["lines"])
+        text_escaped = "\\N".join(_ass_text(line) for line in cue["lines"])
         ass_events.append(
             f"Dialogue: 0,{fmt_ass_time(cue['start'])},{fmt_ass_time(cue['end'])},MedicalCaption,,0,0,0,,{text_escaped}"
         )
@@ -237,7 +332,25 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     ass_path.parent.mkdir(parents=True, exist_ok=True)
     ass_path.write_text(ass_header + "\n".join(ass_events) + "\n", encoding="utf-8")
 
-    print(f"Subtitles built: {len(cues)} cues ({corrections} glossary corrections)")
+    project["subtitles"]["built_for"] = subtitle_fingerprint(project, scenes)
+    save_project(project_dir, project)
+
+    checks = reading_speed_warnings(cues)
+    checks += [f"Check the spelling of '{a}': the glossary has '{b}'. Not changed." for a, b in suggest_spelling(everything, terms)]
+    mixed = mixed_spelling_warning(everything)
+    if mixed:
+        checks.append(mixed)
+    checks_path = project_dir / "build" / "subtitle_checks.txt"
+    if checks:
+        checks_path.write_text("\n".join(checks) + "\n", encoding="utf-8")
+    else:
+        checks_path.unlink(missing_ok=True)
+
+    print(f"Subtitles built: {len(cues)} cues ({corrections} letter-case corrections)")
+    for c in checks[:12]:
+        print(f"  [WARN] {c}")
+    if len(checks) > 12:
+        print(f"  ... {len(checks) - 12} more in {checks_path}")
     print(f"  SRT : {srt_path}")
     print(f"  VTT : {vtt_path}")
     print(f"  ASS : {ass_path}")
