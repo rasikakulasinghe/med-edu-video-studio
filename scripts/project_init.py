@@ -58,7 +58,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--sound",
         default="narration_sfx_music",
-        choices=["silent", "narration_only", "narration_sfx_music"],
+        choices=["silent", "narration_only", "narration_sfx_music", "music_only"],
+        help="music_only is music and/or soft cues without a voice.",
     )
     parser.add_argument(
         "--bg-music",
@@ -109,6 +110,10 @@ def parse_args() -> argparse.Namespace:
         default=[],
         help="Optional user reference attachment path (graphics, 3D model, slide, or notes); repeatable.",
     )
+    parser.add_argument("--idea", default="", help="Title of the clip concept the user picked. Records Gate 1 as approved.")
+    parser.add_argument("--treatment", default="", help="Visual treatment the user picked, if they chose between treatments.")
+    parser.add_argument("--spelling", default="keep", choices=["keep", "british", "american"], help="Spelling used in the subtitles.")
+    parser.add_argument("--force", action="store_true", help="Replace the settings of an existing project (a copy is kept).")
     parser.add_argument("--no-citations", action="store_true", help="Disable on-screen citation tags.")
     parser.add_argument("--no-disclaimer", action="store_true", help="Disable educational disclaimer.")
     return parser.parse_args()
@@ -132,6 +137,15 @@ def _resolve_dimensions(aspect: str, resolution: str) -> tuple[int, int]:
 def main() -> int:
     args = parse_args()
     project_dir = Path(args.project_dir).resolve()
+
+    existing = project_dir / "project.json"
+    if existing.exists() and not args.force:
+        print(
+            f"ERROR: {project_dir} already holds a project. Starting again would lose its settings and approvals. "
+            "Use another folder, or --force to replace the settings (the storyboard and assets stay, a copy of project.json is kept).",
+            file=sys.stderr,
+        )
+        return 2
 
     if args.duration <= 0 or args.duration > 3600:
         print(f"ERROR: --duration must be between 1 and 3600 seconds (got {args.duration}).", file=sys.stderr)
@@ -231,6 +245,21 @@ def main() -> int:
         safe_copy(rp, dst_ref)
         staged_refs.append(str(dst_ref.relative_to(project_dir)))
 
+    sound = args.sound
+    if sound == "silent" and (bg_music != "none" or event_sfx in {"subtle_clinical", "custom"}):
+        sound = "music_only"
+        print("Note: music or sound effects were asked for, so the sound mode is 'music_only' instead of 'silent'.")
+    if bg_music == "custom" and custom_music_rel is None:
+        print("ERROR: --bg-music custom needs --music-file.", file=sys.stderr)
+        return 2
+    if event_sfx == "custom" and custom_sfx_rel is None:
+        print("ERROR: --sfx custom needs --sfx-file.", file=sys.stderr)
+        return 2
+    if existing.exists():
+        backup = unique_dest_path(project_dir, "project.backup.json")
+        shutil.copy2(existing, backup)
+        print(f"Note: the previous settings are kept in {backup.name}.")
+
     max_chars_map = {"16:9": 42, "1:1": 34, "9:16": 28}
     now = utc_now()
     project = {
@@ -239,7 +268,7 @@ def main() -> int:
         "title": args.title,
         "created_at": now,
         "updated_at": now,
-        "stage": "initialized",
+        "stage": "idea_selected" if args.idea.strip() else "initialized",
         "intake": {
             "has_script": has_script,
             "has_audio": has_audio,
@@ -262,14 +291,14 @@ def main() -> int:
             "measured_duration_sec": None,
         },
         "audio": {
-            "sound_mode": args.sound,
+            "sound_mode": sound,
             "background_music": bg_music,
             "custom_music_path": custom_music_rel,
             "event_sfx": event_sfx,
             "custom_sfx_path": custom_sfx_rel,
             "tts_provider": "user_upload" if has_audio else args.tts,
             "voice_id": "",
-            "target_lufs": -14.0,
+            "target_lufs": -20.0 if sound == "music_only" else -14.0,
             "voice_wav": None,
             "words_json": None,
         },
@@ -278,6 +307,7 @@ def main() -> int:
             "glossary_lock": True,
             "max_chars_per_line": max_chars_map[args.aspect],
             "max_lines": 2,
+            "spelling": args.spelling,
         },
         "clinical": {
             "specialty": args.specialty,
@@ -288,9 +318,9 @@ def main() -> int:
         },
         "brand_kit": args.brand,
         "gates": {
-            "idea_approved": False,
-            "selected_idea_title": None,
-            "selected_treatment": None,
+            "idea_approved": bool(args.idea.strip()),
+            "selected_idea_title": args.idea.strip() or None,
+            "selected_treatment": args.treatment.strip() or None,
             "storyboard_approved": False,
             "storyboard_approved_at": None,
         },
@@ -330,7 +360,7 @@ def main() -> int:
     print(f"  Title     : {project['title']}")
     print(f"  Mode      : {args.mode}" + (f" ({', '.join(engines_3d)})" if engines_3d else ""))
     print(f"  Format    : {args.aspect} ({width}x{height} @ {args.fps} fps), target {args.duration}s")
-    print(f"  Audio     : {args.sound} (music={bg_music}, sfx={event_sfx}) | Subtitles: {args.subtitles}")
+    print(f"  Audio     : {sound} (music={bg_music}, sfx={event_sfx}) | Subtitles: {args.subtitles}")
     print(f"  Brand Kit : {brand_data['name']} ({args.brand})")
     return 0
 

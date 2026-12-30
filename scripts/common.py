@@ -20,6 +20,8 @@ SKILL_ROOT = Path(__file__).resolve().parent.parent
 TEMPLATES_DIR = SKILL_ROOT / "templates"
 BRANDS_DIR = TEMPLATES_DIR / "brands"
 GLOSSARIES_DIR = TEMPLATES_DIR / "glossaries"
+SOUND_MODES = ("silent", "narration_only", "narration_sfx_music", "music_only")
+VOICE_MODES = frozenset({"narration_only", "narration_sfx_music"})
 USER_BRANDS_DIR = Path.home() / ".config" / "med-edu-video-studio" / "brands"
 
 _HEX_COLOR_RE = re.compile(r"^#?(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
@@ -217,65 +219,286 @@ def unique_dest_path(dest_dir: Path, filename: str, src_path: Path | None = None
         idx += 1
 
 
+# Scene fields that never change the picture (timing cursors, narration, and values written by the tools).
+STATUS_FIELDS = frozenset({
+    "start_sec", "preview_image", "content_hash", "rendered_hash", "render_status", "chunk_path", "preview_hash",
+    "render_engine", "fallback_used", "accept_fallback", "voice_sec",
+})
+SPOKEN_FIELDS = frozenset({"narration", "subtitle_text"})
+# Bump when the renderers change what an unchanged storyboard looks like, so old chunks are re-rendered.
+RENDER_REVISION = 3
+
+
+@functools.lru_cache(maxsize=512)
+def _digest_cached(path: str, mtime_ns: int, size: int) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def file_digest(path: Path) -> str | None:
+    """SHA-256 of a file's content (cached by path, mtime and size)."""
+    if not path.is_file():
+        return None
+    st = path.stat()
+    return _digest_cached(str(path.resolve()), st.st_mtime_ns, st.st_size)
+
+
+def mesh_companion_refs(mesh: Path) -> list[str]:
+    """Relative paths of the files a .gltf or .obj needs (buffers, material libraries, textures)."""
+    if mesh.suffix.lower() not in {".gltf", ".obj"} or not mesh.is_file():
+        return []
+    st = mesh.stat()
+    return list(_companion_refs_cached(str(mesh), st.st_mtime_ns, st.st_size))
+
+
+@functools.lru_cache(maxsize=64)
+def _companion_refs_cached(path: str, mtime_ns: int, size: int) -> tuple[str, ...]:
+    mesh = Path(path)
+    refs: set[str] = set()
+    try:
+        if mesh.suffix.lower() == ".gltf":
+            data = json.loads(mesh.read_text(encoding="utf-8"))
+            for group in ("buffers", "images"):
+                for entry in data.get(group, []) or []:
+                    uri = entry.get("uri", "")
+                    if uri and not uri.startswith("data:") and "://" not in uri:
+                        refs.add(uri)
+        elif mesh.suffix.lower() == ".obj":
+            for line in mesh.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if not line.strip().lower().startswith("mtllib "):
+                    continue
+                mtl_name = line.strip().split(None, 1)[1].strip()
+                refs.add(mtl_name)
+                mtl = mesh.parent / mtl_name
+                if mtl.is_file():
+                    for mline in mtl.read_text(encoding="utf-8", errors="ignore").splitlines():
+                        parts = mline.strip().split(None, 1)
+                        if len(parts) == 2 and parts[0].lower().startswith("map_"):
+                            refs.add(parts[1].strip())
+    except (OSError, ValueError, AttributeError):
+        pass
+    return tuple(sorted(refs))
+
+
+def scene_source_files(scene: dict[str, Any], base_dir: Path) -> dict[str, Path]:
+    """Every file a scene's picture depends on: asset, mesh companions and custom scene scripts."""
+    out: dict[str, Path] = {}
+
+    def _abs(raw: Any) -> Path:
+        p = Path(str(raw))
+        return p if p.is_absolute() else base_dir / p
+
+    if scene.get("asset_path"):
+        asset = _abs(scene["asset_path"])
+        out["asset"] = asset
+        if asset.is_file():
+            for ref in mesh_companion_refs(asset):
+                out[f"companion:{ref}"] = asset.parent / ref
+    if scene.get("custom_scene_script"):
+        out["script"] = _abs(scene["custom_scene_script"])
+    else:
+        # The 3D engines pick these up by name without the storyboard mentioning them.
+        for ext in ("mjs", "py"):
+            out[f"script:{ext}"] = base_dir / "scenes" / f"{scene.get('scene_id')}.{ext}"
+    return out
+
+
+def _scene_payload(
+    scene: dict[str, Any], project: dict[str, Any], project_dir: Path | None, skip: frozenset[str]
+) -> dict[str, Any]:
+    clinical = project.get("clinical", {})
+    video = project.get("video", {})
+    base_dir = project_dir if project_dir is not None else Path(".")
+    payload: dict[str, Any] = {
+        "scene": {k: v for k, v in scene.items() if k not in skip and v is not None},
+        "video": {k: video.get(k) for k in ("mode", "scene_style", "engines_3d", "aspect_ratio", "width", "height", "fps")},
+        "brand_kit": project.get("brand_kit"),
+        "specialty": clinical.get("specialty"),
+        "show_on_screen_citations": clinical.get("show_on_screen_citations", True),
+        "show_medical_disclaimer": clinical.get("show_medical_disclaimer", True),
+        # Burned-in captions reserve a band of the frame, so they change the layout of the picture.
+        "captions_burned": project.get("subtitles", {}).get("mode") in {"burned_in", "both"},
+        "files": {k: file_digest(p) for k, p in scene_source_files(scene, base_dir).items()},
+    }
+    if project_dir is not None:
+        payload["brand_file"] = file_digest(base_dir / "brand.json")
+    return payload
+
+
+def _hash_payload(payload: dict[str, Any], length: int) -> str:
+    encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()[:length]
+
+
 def scene_content_hash(
     scene: dict[str, Any],
     project: dict[str, Any],
     project_dir: Path | None = None,
 ) -> str:
-    """Deterministic SHA-256 hash of a scene's render-relevant specification."""
-    clinical = project.get("clinical", {})
-    video = project.get("video", {})
-    payload: dict[str, Any] = {
-        "scene_id": scene.get("scene_id"),
-        "chapter": scene.get("chapter"),
-        "title": scene.get("title"),
-        "duration_sec": scene.get("duration_sec"),
-        "on_screen_text": scene.get("on_screen_text"),
-        "clinical_teaching_point": scene.get("clinical_teaching_point"),
-        "visual_directive": scene.get("visual_directive"),
-        "engine_override": scene.get("engine_override"),
-        "anatomy_preset": scene.get("anatomy_preset"),
-        "asset_path": scene.get("asset_path"),
-        "callouts": scene.get("callouts", []),
-        "citation_tag": scene.get("citation_tag"),
-        "fade_edges": bool(scene.get("fade_edges", False)),
-        "camera": scene.get("camera"),
-        "cutaway": scene.get("cutaway"),
-        "motion": scene.get("motion"),
-        "model_rotation": scene.get("model_rotation"),
-        "preserve_scale": scene.get("preserve_scale"),
-        "scale_bar": scene.get("scale_bar"),
-        "custom_scene_script": scene.get("custom_scene_script"),
-        "mode": video.get("mode"),
-        "scene_style": video.get("scene_style"),
-        "engines_3d": video.get("engines_3d", []),
-        "aspect_ratio": video.get("aspect_ratio"),
-        "width": video.get("width"),
-        "height": video.get("height"),
-        "fps": video.get("fps"),
-        "brand_kit": project.get("brand_kit"),
-        "specialty": clinical.get("specialty"),
-        "show_on_screen_citations": clinical.get("show_on_screen_citations", True),
-    }
-    base_dir = project_dir if project_dir is not None else Path(".")
-    brand_file = base_dir / "brand.json"
-    if project_dir is not None and brand_file.exists() and brand_file.is_file():
-        bst = brand_file.stat()
-        payload["brand_mtime_ns"] = bst.st_mtime_ns
-        payload["brand_size"] = bst.st_size
+    """Hash of everything that changes a scene's picture; a different hash means the chunk is stale."""
+    payload = _scene_payload(scene, project, project_dir, STATUS_FIELDS | SPOKEN_FIELDS)
+    payload["revision"] = RENDER_REVISION
+    return _hash_payload(payload, 16)
 
-    for path_key, hash_prefix in (("asset_path", "asset"), ("custom_scene_script", "script")):
-        raw_p = scene.get(path_key)
-        if raw_p:
-            resolved = Path(raw_p)
-            if not resolved.is_absolute():
-                resolved = base_dir / raw_p
-            if resolved.exists() and resolved.is_file():
-                st = resolved.stat()
-                payload[f"{hash_prefix}_mtime_ns"] = st.st_mtime_ns
-                payload[f"{hash_prefix}_size"] = st.st_size
-    encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()[:16]
+
+def scene_approval_hash(scene: dict[str, Any], project: dict[str, Any], project_dir: Path | None = None) -> str:
+    """Hash of what the person approved: picture, words and sources, but not the length of the scene."""
+    payload = _scene_payload(scene, project, project_dir, STATUS_FIELDS | {"duration_sec"})
+    payload["video"].pop("fps", None)
+    payload.pop("captions_burned", None)
+    return _hash_payload(payload, 24)
+
+
+def approve_storyboard(project: dict[str, Any], scenes: list[dict[str, Any]], project_dir: Path) -> None:
+    """Record Gate 2 together with a fingerprint of exactly what was approved."""
+    gates = project.setdefault("gates", {})
+    gates["storyboard_approved"] = True
+    gates["storyboard_approved_at"] = utc_now()
+    gates["approved_scenes"] = [
+        {"scene_id": s.get("scene_id"), "hash": scene_approval_hash(s, project, project_dir)} for s in scenes
+    ]
+
+
+def approval_problem(project: dict[str, Any], scenes: list[dict[str, Any]], project_dir: Path) -> str | None:
+    """Return why the storyboard is not approved as it stands now, or None when the approval still holds."""
+    gates = project.get("gates", {})
+    if not gates.get("storyboard_approved"):
+        return "the storyboard has not been approved yet"
+    approved = gates.get("approved_scenes")
+    if not approved:
+        return "the approval was recorded by an older version that did not store what was approved"
+    old = {a.get("scene_id"): a.get("hash") for a in approved}
+    now = {s.get("scene_id"): scene_approval_hash(s, project, project_dir) for s in scenes}
+    changed = [str(k) for k in now if k in old and old[k] != now[k]]
+    added = [str(k) for k in now if k not in old]
+    removed = [str(k) for k in old if k not in now]
+    parts = []
+    if changed:
+        parts.append(f"changed since approval: {', '.join(changed)}")
+    if added:
+        parts.append(f"added since approval: {', '.join(added)}")
+    if removed:
+        parts.append(f"removed since approval: {', '.join(removed)}")
+    if not parts and [a.get("scene_id") for a in approved] != [s.get("scene_id") for s in scenes]:
+        parts.append("the scene order changed since approval")
+    return "; ".join(parts) or None
+
+
+def gate_2_blocked(project: dict[str, Any], scenes: list[dict[str, Any]], project_dir: Path) -> bool:
+    """Print the Gate 2 block, if any. Every step that spends money or makes final media calls this."""
+    problem = approval_problem(project, scenes, project_dir)
+    if problem is None:
+        return False
+    print(
+        f"BLOCKED (Gate 2): {problem}. Show the storyboard to the user again, and once they approve it run "
+        f"storyboard_build.py {project_dir} --approve.",
+        file=sys.stderr,
+    )
+    return True
+
+
+def narration_text(scene: dict[str, Any]) -> str:
+    return str(scene.get("narration") or "").strip()
+
+
+def narration_fingerprint(scenes: list[dict[str, Any]]) -> str:
+    """Hash of the spoken words and scene lengths; a generated voice only fits the storyboard it was made for."""
+    joined = "\n".join(f"{float(s.get('duration_sec') or 0):.3f} {' '.join(narration_text(s).split())}" for s in scenes)
+    return hashlib.sha256(joined.encode("utf-8")).hexdigest()[:16]
+
+
+TTS_PROVIDERS = frozenset({"kokoro", "gemini", "elevenlabs"})
+
+
+def voice_problem(project: dict[str, Any], scenes: list[dict[str, Any]], project_dir: Path) -> str | None:
+    """Return why build/voice.wav cannot be used for this storyboard, or None."""
+    audio = project.get("audio", {})
+    if audio.get("sound_mode") not in VOICE_MODES:
+        return None
+    if not (project_dir / "build" / "voice.wav").exists():
+        return "build/voice.wav is missing; run audio_pipeline.py first"
+    if audio.get("tts_provider") in TTS_PROVIDERS and audio.get("voice_for") != narration_fingerprint(scenes):
+        return "the narration or a scene length changed after the voice was made; run audio_pipeline.py --tts again (only changed scenes are remade)"
+    return None
+
+
+def subtitle_fingerprint(project: dict[str, Any], scenes: list[dict[str, Any]]) -> str:
+    """Hash of everything the subtitles depend on, stored when they are built."""
+    cfg = {k: v for k, v in project.get("subtitles", {}).items() if k != "built_for"}
+    rows = [
+        [s.get("scene_id"), s.get("duration_sec"), s.get("subtitle_text"), s.get("narration"), s.get("on_screen_text"), s.get("voice_sec")]
+        for s in scenes
+    ]
+    video = project.get("video", {})
+    return _hash_payload({"cfg": cfg, "rows": rows, "size": [video.get("width"), video.get("height")]}, 16)
+
+
+def delivery_fingerprint(project: dict[str, Any], scenes: list[dict[str, Any]], project_dir: Path) -> str:
+    """Hash of everything that goes into final.mp4, so QA can tell a current file from an old one."""
+    audio = {k: v for k, v in project.get("audio", {}).items() if k not in {"voice_wav", "words_json"}}
+    return _hash_payload({
+        "scenes": [[s.get("scene_id"), scene_content_hash(s, project, project_dir)] for s in scenes],
+        "audio": audio,
+        "voice": file_digest(project_dir / "build" / "voice.wav") if audio.get("sound_mode") in VOICE_MODES else None,
+        "subtitles": subtitle_fingerprint(project, scenes) if project.get("subtitles", {}).get("mode") != "off" else None,
+    }, 16)
+
+
+def audio_peak_db(path: Path) -> float | None:
+    """Loudest sample of an audio file in dBFS (None when it cannot be measured)."""
+    ffmpeg = which_any("ffmpeg", "ffmpeg.exe")
+    if not ffmpeg:
+        return None
+    res = subprocess.run(
+        [ffmpeg, "-hide_banner", "-i", str(path), "-vn", "-af", "volumedetect", "-f", "null", "-"], capture_output=True, text=True
+    )
+    match = re.search(r"max_volume:\s*(-?[\d.]+|-inf)\s*dB", res.stderr)
+    return float(match.group(1)) if match else None
+
+
+SILENCE_DB = -50.0
+
+
+def callout_text(callout: Any) -> str:
+    """A callout is either a string or {"text": ..., "anchor": ...}."""
+    if isinstance(callout, dict):
+        return str(callout.get("text") or "").strip()
+    return str(callout or "").strip()
+
+
+def callout_texts(scene: dict[str, Any]) -> list[str]:
+    return [t for t in (callout_text(c) for c in scene.get("callouts") or []) if t]
+
+
+def unresolved_markers(project_dir: Path) -> dict[str, int]:
+    """Count TODO/TBD/UNVERIFIED/FIXME markers in the facts, licence, storyboard and script files."""
+    words_pat = r"\b(?:TODO|TBD|UNVERIFIED|FIXME)\b"
+    pat = re.compile(words_pat)  # capitals only in running text: "todo" is an ordinary word in Spanish
+    counts: dict[str, int] = {}
+    for name in ("clinical_facts.md", "assets_license.md", "script.txt"):
+        path = project_dir / name
+        if path.exists():
+            flags = re.IGNORECASE if path.suffix == ".md" else 0
+            n = len(re.findall(words_pat, path.read_text(encoding="utf-8"), flags))
+            if n:
+                counts[name] = n
+    sb = project_dir / "storyboard.json"
+    if sb.exists():
+        try:
+            scenes = load_json(sb).get("scenes", [])
+        except (ValueError, AttributeError):
+            scenes = []
+        words = json.dumps(
+            [{k: v for k, v in s.items() if k not in STATUS_FIELDS} for s in scenes if isinstance(s, dict)],
+            ensure_ascii=False,
+        )
+        n = len(pat.findall(words))
+        if n:
+            counts["storyboard.json"] = n
+    return counts
 
 
 def hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
@@ -318,42 +541,53 @@ def escape_ffmpeg_filter_path(path: Path) -> str:
     return s
 
 
-@functools.lru_cache(maxsize=64)
+FONTS_DIR = SKILL_ROOT / "assets" / "fonts"
+# Bundled, so labels look the same on every machine and Sinhala, Tamil, Greek and math signs always draw.
+_FONT_STACK: tuple[tuple[str, str], ...] = (
+    ("NotoSans-Regular.ttf", "NotoSans-Bold.ttf"),
+    ("NotoSansSinhala-Regular.ttf", "NotoSansSinhala-Bold.ttf"),
+    ("NotoSansTamil-Regular.ttf", "NotoSansTamil-Bold.ttf"),
+    ("NotoSansMath-Regular.ttf", "NotoSansMath-Regular.ttf"),
+)
+# Other scripts fall back to a font of the machine when it has one.
+_SYSTEM_FONTS = (
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf",
+    "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+    "/System/Library/Fonts/Supplemental/Arial.ttf",
+    "C:/Windows/Fonts/segoeui.ttf",
+    "C:/Windows/Fonts/Nirmala.ttf",
+    "C:/Windows/Fonts/arial.ttf",
+)
+
+
+@functools.lru_cache(maxsize=512)
+def _open_font(path: str, size: int) -> Any:
+    from PIL import ImageFont
+
+    return ImageFont.truetype(path, size=size)
+
+
+@functools.lru_cache(maxsize=8)
+def font_files(bold: bool = False) -> tuple[str, ...]:
+    """Font files to try, in order, for each piece of text."""
+    found = [str(FONTS_DIR / pair[1 if bold else 0]) for pair in _FONT_STACK]
+    return tuple(p for p in (*found, *_SYSTEM_FONTS) if os.path.exists(p))
+
+
 def load_ttf_font(size: int, bold: bool = False) -> Any:
-    """Load a crisp cross-platform TrueType sans-serif font for Pillow rendering."""
+    """Load the main sans-serif font. For text that may hold other scripts use overlay.draw_text."""
     from PIL import ImageFont
 
     size = max(10, int(size))
-    regular_candidates = [
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-        "/usr/share/fonts/TTF/DejaVuSans.ttf",
-        "/System/Library/Fonts/Supplemental/Arial.ttf",
-        "/System/Library/Fonts/Helvetica.ttc",
-        "C:/Windows/Fonts/segoeui.ttf",
-        "C:/Windows/Fonts/arial.ttf",
-    ]
-    bold_candidates = [
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-        "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
-        "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
-        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
-        "C:/Windows/Fonts/segoeuib.ttf",
-        "C:/Windows/Fonts/arialbd.ttf",
-    ]
-    candidates = (bold_candidates + regular_candidates) if bold else (regular_candidates + bold_candidates)
-    for fp in candidates:
-        if os.path.exists(fp):
-            try:
-                return ImageFont.truetype(fp, size=size)
-            except OSError:
-                continue
-    try:
-        return ImageFont.load_default(size=size)
-    except TypeError:
-        return ImageFont.load_default()
+    for fp in font_files(bold):
+        try:
+            return _open_font(fp, size)
+        except OSError:
+            continue
+    return ImageFont.load_default(size=size)
 
 
 def which_any(*names: str) -> str | None:
@@ -483,7 +717,7 @@ def validate_project_basic(project: dict[str, Any]) -> list[str]:
     dur = video.get("target_duration_sec")
     if not isinstance(dur, (int, float)) or dur <= 0 or dur > 3600:
         errors.append(f"Invalid video.target_duration_sec '{dur}'; must be in (0, 3600]")
-    valid_sound = {"silent", "narration_only", "narration_sfx_music"}
+    valid_sound = set(SOUND_MODES)
     if project.get("audio", {}).get("sound_mode") not in valid_sound:
         errors.append("Invalid audio.sound_mode")
     valid_subs = {"off", "burned_in", "soft_srt_vtt", "both"}
@@ -503,7 +737,7 @@ def lint_storyboard_pedagogy(scenes: list[dict[str, Any]], sound_mode: str = "na
             dur = 0.0
 
         if dur > 0:
-            if sound_mode == "silent":
+            if sound_mode not in VOICE_MODES:
                 txt = (sc.get("on_screen_text") or sc.get("subtitle_text") or "").strip()
                 words = len(txt.split())
                 wpm = words / (dur / 60.0)

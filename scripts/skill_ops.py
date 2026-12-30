@@ -28,10 +28,14 @@ from common import (
     BRANDS_DIR,
     GLOSSARIES_DIR,
     SKILL_ROOT,
+    SOUND_MODES,
     USER_BRANDS_DIR,
+    approval_problem,
     contrast_ratio,
+    delivery_fingerprint,
     detect_hardware,
     find_browser_binary,
+    font_files,
     lint_storyboard_pedagogy,
     load_brand_kit,
     load_json,
@@ -40,9 +44,13 @@ from common import (
     save_json,
     save_project,
     scene_content_hash,
+    subtitle_fingerprint,
+    unresolved_markers,
     validate_project_basic,
+    voice_problem,
     which_any,
 )
+from storyboard_checks import GRAPHIC_TYPES, validate_storyboard
 
 REPO_SLUG = "rasikakulasinghe/med-edu-video-studio"
 REPO_URL = f"https://github.com/{REPO_SLUG}.git"
@@ -58,8 +66,6 @@ API_KEY_VARS = (
     "RUNWAY_API_KEY",
     "KLING_API_KEY",
 )
-
-UNRESOLVED_MARKER_RE = re.compile(r"\b(?:TODO|TBD|UNVERIFIED|FIXME)\b")
 
 STUDIO_PRESETS: dict[str, Any] = {
     "visual_modes": [
@@ -90,16 +96,17 @@ STUDIO_PRESETS: dict[str, Any] = {
         {"id": "blender_bpy", "description": "Headless Blender Python photorealistic CGI (Cycles-CPU / EEVEE)"},
     ],
     "3d_procedural_organ_presets": [
-        {"id": "heart", "aliases": [], "description": "Four-chamber heart, aortic arch, pulmonary trunk, LAD coronary artery"},
-        {"id": "vessel", "aliases": [], "description": "Layered arterial wall (adventitia/media/intima) with atherosclerotic plaque"},
-        {"id": "biliary", "aliases": [], "description": "Gallbladder, cystic duct, common hepatic/bile duct & Triangle of Calot"},
-        {"id": "brain", "aliases": [], "description": "Bilateral cerebral hemispheres, sulci, brainstem & Circle of Willis"},
-        {"id": "kidney", "aliases": ["nephron"], "description": "Renal parenchyma, hilum, ureter & nephron vascular schematic"},
-        {"id": "lung", "aliases": [], "description": "Trachea, carina, bronchial tree & bilateral pulmonary lobes"},
-        {"id": "synapse", "aliases": ["neuron"], "description": "Presynaptic bouton, synaptic cleft, vesicles & postsynaptic receptors"},
-        {"id": "cell", "aliases": [], "description": "Eukaryotic cell membrane, nucleus & mitochondria"},
+        {"id": "heart", "description": "Four chambers, valves, septum, papillary muscles, great vessels, coronary arteries; beats at heart_rate_bpm"},
+        {"id": "vessel", "description": "Arterial wall (adventitia, media, intima), plaque and biconcave red cells"},
+        {"id": "biliary", "description": "Gallbladder, cystic duct, common hepatic/bile duct & Triangle of Calot"},
+        {"id": "brain", "description": "Hemispheres, cerebellum, brainstem, circle of Willis with basilar and vertebral arteries"},
+        {"id": "kidney", "description": "Bean-shaped kidney with cortex, pyramids, pelvis, ureter and renal vessels"},
+        {"id": "lung", "description": "Trachea, asymmetric main bronchi, three right and two left lobes with fissures"},
+        {"id": "synapse", "description": "Presynaptic bouton with vesicles inside, synaptic cleft with transmitter, postsynaptic receptors"},
+        {"id": "cell", "description": "Eukaryotic cell membrane, nucleus & mitochondria"},
     ],
-    "sound_modes": ["silent", "narration_only", "narration_sfx_music"],
+    "motion_graphics": list(GRAPHIC_TYPES),
+    "sound_modes": list(SOUND_MODES),
     "tts_providers": ["none", "user_upload", "kokoro", "gemini", "elevenlabs"],
     "subtitle_modes": ["off", "burned_in", "soft_srt_vtt", "both"],
     "aspect_ratios": ["16:9", "9:16", "1:1"],
@@ -107,18 +114,6 @@ STUDIO_PRESETS: dict[str, Any] = {
     "fps_options": [24, 30, 60],
     "delivery_format": "capcut_clip",
 }
-
-_TTF_CANDIDATES = (
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-    "/usr/share/fonts/TTF/DejaVuSans.ttf",
-    "/System/Library/Fonts/Supplemental/Arial.ttf",
-    "/System/Library/Fonts/Helvetica.ttc",
-    "C:/Windows/Fonts/segoeui.ttf",
-    "C:/Windows/Fonts/arial.ttf",
-)
-
 
 def read_skill_version() -> str:
     vf = SKILL_ROOT / "VERSION"
@@ -277,7 +272,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     three_ready = (SKILL_ROOT / "engine" / "threejs-anatomy" / "node_modules" / "three").exists()
     pw_ready = (SKILL_ROOT / "engine" / "threejs-anatomy" / "node_modules" / "playwright").exists()
 
-    ttf_path = next((p for p in _TTF_CANDIDATES if os.path.exists(p)), None)
+    ttf_path = next(iter(font_files()), None)
     disk = shutil.disk_usage(SKILL_ROOT)
     free_gb = round(disk.free / (1024 ** 3), 2)
 
@@ -822,16 +817,14 @@ def _inspect_project_state(project_dir: Path) -> dict[str, Any]:
         "contact_sheet": (project_dir / "build" / "contact_sheet_final.jpg").exists(),
     }
 
-    unresolved_markers = 0
-    for doc_name in ("clinical_facts.md", "assets_license.md"):
-        doc_path = project_dir / doc_name
-        if doc_path.exists():
-            unresolved_markers += len(UNRESOLVED_MARKER_RE.findall(doc_path.read_text(encoding="utf-8")))
+    marker_count = sum(unresolved_markers(project_dir).values())
+    approval = approval_problem(project, scenes, project_dir) if scenes else "there is no storyboard yet"
+    voice_issue = voice_problem(project, scenes, project_dir) if scenes else None
 
     gates = project.get("gates", {})
     if not scenes:
         next_step = "Write storyboard.json and run render_orchestrator.py --preview + storyboard_build.py"
-    elif not gates.get("storyboard_approved"):
+    elif approval:
         if counts["previewed"] < len(scenes) and counts["rendered_fresh"] < len(scenes):
             next_step = f"Generate Gate 2 previews: render_orchestrator.py {project_dir} --preview && storyboard_build.py {project_dir}"
         else:
@@ -867,13 +860,18 @@ def _inspect_project_state(project_dir: Path) -> dict[str, Any]:
         "brand_kit": project.get("brand_kit"),
         "gates": {
             "idea_approved": bool(gates.get("idea_approved")),
-            "storyboard_approved": bool(gates.get("storyboard_approved")),
+            "storyboard_approved": approval is None,
         },
+        "approval_problem": approval,
+        "voice_problem": voice_issue,
+        "fallback_scenes": [s.get("scene_id") for s in scenes if s.get("fallback_used")],
+        "subtitles_current": sub_mode == "off" or project["subtitles"].get("built_for") == subtitle_fingerprint(project, scenes),
+        "final_current": bool(scenes) and project.get("mastered_for") == delivery_fingerprint(project, scenes, project_dir),
         "scene_total": len(scenes),
         "scene_counts": counts,
         "scenes": scene_details,
         "artifacts": artifacts,
-        "unresolved_markers": unresolved_markers,
+        "unresolved_markers": marker_count,
         "next_step": next_step,
     }
 
@@ -902,6 +900,9 @@ def cmd_status(args: argparse.Namespace) -> int:
             "scene_total": st["scene_total"],
             "scene_counts": c,
             "dirty_scenes": dirty_ids,
+            "fallback_scenes": st["fallback_scenes"],
+            "approval_problem": st["approval_problem"],
+            "voice_problem": st["voice_problem"],
             "final_mp4": art["final_mp4"],
             "next_step": st["next_step"],
         }
@@ -921,6 +922,12 @@ def cmd_status(args: argparse.Namespace) -> int:
         f"srt={'OK' if art['subtitles_srt'] else '-'} | vtt={'OK' if art['subtitles_vtt'] else '-'} | "
         f"contact_sheet={'OK' if art['contact_sheet'] else '-'}",
     ]
+    if st["approval_problem"] and st["scene_total"]:
+        lines.append(f"  Approval  : {st['approval_problem']}")
+    if st["voice_problem"]:
+        lines.append(f"  Voice     : {st['voice_problem']}")
+    if st["fallback_scenes"]:
+        lines.append(f"  Cards     : {', '.join(st['fallback_scenes'])} are plain text cards, not the planned pictures")
     if st["unresolved_markers"]:
         lines.append(f"  Clinical  : WARNING — {st['unresolved_markers']} unresolved TODO/TBD/UNVERIFIED marker(s)")
     lines.append(f"  Next Step : {st['next_step']}")
@@ -939,71 +946,53 @@ def cmd_resume(args: argparse.Namespace) -> int:
         _emit({"operation": "resume", "error": str(exc)}, args.json, [f"ERROR: {exc}"])
         return 2
 
+    if st["scene_total"] == 0:
+        # Still Gate 2: nothing has been shown, let alone approved.
+        st["approval_problem"] = "there is no storyboard yet"
     if not st["gates"]["storyboard_approved"]:
         payload = {
             "operation": "resume",
             "status": "blocked_gate_2",
             "project_dir": str(project_dir),
+            "reason": st["approval_problem"],
             "next_step": st["next_step"],
         }
         _emit(
             payload,
             args.json,
             [
-                "BLOCKED (Gate 2): Storyboard is not yet approved; --resume will never bypass Gate 2.",
+                f"BLOCKED (Gate 2): {st['approval_problem']}; --resume will never bypass Gate 2.",
                 f"Next Step: {st['next_step']}",
             ],
         )
         return 3
-
-    if st["scene_total"] == 0:
-        _emit(
-            {"operation": "resume", "status": "no_scenes"},
-            args.json,
-            ["ERROR: No scenes found in storyboard.json or project.json."],
-        )
-        return 2
 
     scripts_dir = SKILL_ROOT / "scripts"
     c = st["scene_counts"]
     art = st["artifacts"]
     sub_mode = st["subtitles_mode"]
 
-    if st["sound_mode"] != "silent" and not art["voice_wav"]:
+    if st["voice_problem"]:
         _emit(
             {
                 "operation": "resume",
-                "status": "missing_audio",
+                "status": "missing_audio" if not art["voice_wav"] else "stale_audio",
                 "project_dir": str(project_dir),
                 "next_step": f"Run audio_pipeline.py {project_dir} --audio <file> or --tts <kokoro|gemini|elevenlabs> first.",
             },
             args.json,
             [
-                f"BLOCKED: sound_mode is '{st['sound_mode']}' but build/voice.wav is missing.",
+                f"BLOCKED: {st['voice_problem']}.",
                 f"Run audio_pipeline.py {project_dir} --audio <file> or --tts <kokoro|gemini|elevenlabs> first.",
             ],
         )
         return 2
 
-    # Detect narration/subtitle/glossary edits even when video chunks are fresh
-    sb_path = project_dir / "storyboard.json"
-    gloss_path = project_dir / "glossary.json"
-    final_mp4 = project_dir / "output" / "final.mp4"
-    srt_path = project_dir / "output" / "subtitles.srt"
-    ass_path = project_dir / "build" / "captions_burned.ass"
-    voice_path = project_dir / "build" / "voice.wav"
-
-    def _mtime(p: Path) -> float:
-        return p.stat().st_mtime if p.exists() else 0.0
-
-    src_text_mtime = max(_mtime(sb_path), _mtime(gloss_path))
-    subs_mtime = min(
-        [t for t in (_mtime(srt_path) if sub_mode in {"soft_srt_vtt", "both"} else 0.0,
-                     _mtime(ass_path) if sub_mode in {"burned_in", "both"} else 0.0) if t > 0]
-        or [0.0]
-    )
-    subs_stale = sub_mode != "off" and (subs_mtime == 0.0 or src_text_mtime > subs_mtime)
-    master_stale = (not final_mp4.exists()) or max(src_text_mtime, _mtime(voice_path)) > _mtime(final_mp4)
+    # Content fingerprints, not file dates, decide what is out of date
+    gloss_path, srt_path = project_dir / "glossary.json", project_dir / "output" / "subtitles.srt"
+    glossary_newer = gloss_path.exists() and srt_path.exists() and gloss_path.stat().st_mtime > srt_path.stat().st_mtime
+    subs_stale = sub_mode != "off" and (not st["subtitles_current"] or glossary_newer)
+    master_stale = not art["final_mp4"] or not st["final_current"]
 
     steps: list[tuple[str, list[str]]] = []
     need_render = c["rendered_fresh"] < st["scene_total"]
@@ -1088,6 +1077,8 @@ def cmd_clean(args: argparse.Namespace) -> int:
             if item.is_file() and (item.name.endswith(".tmp") or item.name.endswith(".card.png")):
                 if item not in targets:
                     targets.append(item)
+    if args.all and (build_dir / "voice_parts").is_dir():
+        targets.extend(sorted((build_dir / "voice_parts").glob("*.wav")))
     if args.all:
         for fname in ("voice.wav", "words.json"):
             f = build_dir / fname
@@ -1120,6 +1111,7 @@ def cmd_clean(args: argparse.Namespace) -> int:
         if args.all:
             project["audio"]["voice_wav"] = None
             project["audio"]["words_json"] = None
+            project["audio"]["voice_for"] = None
         if sb is not None:
             reset_scenes(sb.get("scenes", []))
             save_json(sb_path, sb)
@@ -1151,7 +1143,7 @@ def cmd_qa(args: argparse.Namespace) -> int:
     project_dir = Path(args.qa).resolve()
     try:
         project = load_project(project_dir)
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, ValueError) as exc:
         _emit({"operation": "qa", "error": str(exc)}, args.json, [f"ERROR: {exc}"])
         return 2
 
@@ -1178,33 +1170,16 @@ def cmd_qa(args: argparse.Namespace) -> int:
     if sb_path.exists():
         sb = load_json(sb_path)
         scenes = sb.get("scenes", [])
-        seen_ids: set[str] = set()
-        for sc in scenes:
-            sid = sc.get("scene_id", "")
-            if not sid:
-                failures.append("Storyboard contains a scene with missing scene_id.")
-            elif sid in seen_ids:
-                failures.append(f"Duplicate scene_id in storyboard.json: {sid}")
-            seen_ids.add(sid)
-            dur = sc.get("duration_sec", 0)
-            if not isinstance(dur, (int, float)) or dur <= 0:
-                failures.append(f"Scene {sid} has invalid duration_sec: {dur}")
-            ap = sc.get("asset_path")
-            if ap:
-                resolved = Path(ap) if Path(ap).is_absolute() else (project_dir / ap)
-                if not resolved.exists():
-                    failures.append(f"Scene {sid} references missing asset_path: {ap}")
+        sb_errors, sb_warnings = validate_storyboard(project, scenes, project_dir)
+        failures.extend(sb_errors)
+        warnings.extend(sb_warnings)
         pedagogy_warnings = lint_storyboard_pedagogy(scenes, project["audio"]["sound_mode"])
         warnings.extend(pedagogy_warnings)
     else:
         warnings.append("storyboard.json not found yet (pre-storyboard stage).")
 
-    for doc_name in ("clinical_facts.md", "assets_license.md"):
-        doc_path = project_dir / doc_name
-        if doc_path.exists():
-            hits = UNRESOLVED_MARKER_RE.findall(doc_path.read_text(encoding="utf-8"))
-            if hits:
-                warnings.append(f"{doc_name} contains {len(hits)} unresolved marker(s): {sorted(set(hits))}")
+    for name, count in unresolved_markers(project_dir).items():
+        failures.append(f"{name} contains {count} unresolved TODO / TBD / UNVERIFIED marker(s).")
 
     final_mp4 = project_dir / "output" / "final.mp4"
     deliver_qa_ran = False
@@ -1220,6 +1195,9 @@ def cmd_qa(args: argparse.Namespace) -> int:
             deliver_qa_out = (res.stdout + ("\n" + res.stderr if res.stderr else "")).strip()
             if res.returncode != 0:
                 failures.append(f"deliver_qa.py exited with code {res.returncode}.")
+            for tag, bucket in (("[FAIL] ", failures), ("[WARN] ", warnings)):
+                found = [ln.split(tag, 1)[1] for ln in deliver_qa_out.splitlines() if tag in ln]
+                bucket.extend(f for f in found if f not in bucket)
 
     status = "FAIL" if failures else ("PASS_WITH_WARNINGS" if warnings else "PASS")
     payload = {
@@ -1407,9 +1385,9 @@ def cmd_presets(args: argparse.Namespace) -> int:
     lines.append("")
     lines.append("Built-in Three.js Procedural Organ Presets (8):")
     for p in STUDIO_PRESETS["3d_procedural_organ_presets"]:
-        alias = f" (alias: {', '.join(p['aliases'])})" if p["aliases"] else ""
-        lines.append(f"  - {p['id']:<12}{alias:<18} — {p['description']}")
+        lines.append(f"  - {p['id']:<12} — {p['description']}")
     lines.append("")
+    lines.append(f"Motion Graphics: {', '.join(STUDIO_PRESETS['motion_graphics'])}")
     lines.append(f"Sound Modes    : {', '.join(STUDIO_PRESETS['sound_modes'])}")
     lines.append(f"TTS Providers  : {', '.join(STUDIO_PRESETS['tts_providers'])}")
     lines.append(f"Subtitle Modes : {', '.join(STUDIO_PRESETS['subtitle_modes'])}")

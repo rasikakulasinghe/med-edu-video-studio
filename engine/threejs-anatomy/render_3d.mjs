@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Deterministic frame-exact headless Chrome renderer for Three.js 3D anatomy scenes.
-// Supports single-scene (--project <P> --scene S01 --out <path> [--still]) and
-// multi-scene batch mode (--project <P> --batch <manifest.json>) reusing one browser session.
+// Draws Three.js 3D scenes frame by frame in a headless browser and pipes them to FFmpeg.
+// Called by scripts/render_orchestrator.py with --project <P> --batch <manifest.json>. Every job holds the scene id, the
+// output path and the frame (title, labels, source) that scripts/overlay.py laid out around the picture.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -18,25 +18,16 @@ const getArg = (flag, def = "") => {
 
 const projectDir = path.resolve(getArg("--project"));
 const batchPath = getArg("--batch");
-const singleSceneId = getArg("--scene");
-const singleOutPath = getArg("--out") ? path.resolve(getArg("--out")) : "";
-const singleStill = args.includes("--still");
 
 const project = JSON.parse(fs.readFileSync(path.join(projectDir, "project.json"), "utf8"));
 const sb = JSON.parse(fs.readFileSync(path.join(projectDir, "storyboard.json"), "utf8"));
 const brandPath = path.join(projectDir, "brand.json");
 const brand = fs.existsSync(brandPath) ? JSON.parse(fs.readFileSync(brandPath, "utf8")) : null;
 
-let jobs = [];
-if (batchPath) {
-  const manifest = JSON.parse(fs.readFileSync(path.resolve(batchPath), "utf8"));
-  jobs = Array.isArray(manifest.jobs) ? manifest.jobs : [];
-} else {
-  jobs = [{ scene_id: singleSceneId, out_path: singleOutPath, still: singleStill }];
-}
+const jobs = batchPath ? JSON.parse(fs.readFileSync(path.resolve(batchPath), "utf8")).jobs || [] : [];
 
 if (jobs.length === 0) {
-  console.error("No render jobs supplied.");
+  console.error("Nothing to render. Start this engine through scripts/render_orchestrator.py.");
   process.exit(2);
 }
 
@@ -44,19 +35,6 @@ const { chromium } = await import("playwright");
 const width = project.video.width;
 const height = project.video.height;
 const fps = project.video.fps;
-
-function inferAnatomyPreset(sc, proj) {
-  if (sc.anatomy_preset) return sc.anatomy_preset;
-  const haystack = `${sc.title || ""} ${sc.visual_directive || ""} ${proj.clinical?.specialty || ""}`.toLowerCase();
-  if (/(heart|cardiac|aortic|mitral|ventric|coronary|myocard)/.test(haystack)) return "heart";
-  if (/(artery|vein|vascular|lumen|plaque|athero|endothel|stenosis)/.test(haystack)) return "vessel";
-  if (/(biliary|calot|gallbladder|cystic|hepatic|liver|cholecyst)/.test(haystack)) return "biliary";
-  if (/(brain|cerebr|cortex|stroke|circle of willis|neuro|brainstem)/.test(haystack)) return "brain";
-  if (/(kidney|renal|nephron|glomerul|ureter)/.test(haystack)) return "kidney";
-  if (/(lung|pulmon|bronch|trachea|alveol|thorac)/.test(haystack)) return "lung";
-  if (/(synap|neuron|axon|receptor|neurotransmitt|action potential)/.test(haystack)) return "synapse";
-  return "cell";
-}
 
 const mimeTypes = {
   ".html": "text/html; charset=utf-8",
@@ -68,6 +46,7 @@ const mimeTypes = {
   ".obj": "text/plain; charset=utf-8",
   ".mtl": "text/plain; charset=utf-8",
   ".bin": "application/octet-stream",
+  ".wasm": "application/wasm",
   ".png": "image/png",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
@@ -144,12 +123,10 @@ function projectFileToUrl(absFile) {
   return `${baseUrl}/project/${rel.split("/").map(encodeURIComponent).join("/")}`;
 }
 
-const launchArgs = [
-  "--use-gl=angle",
-  "--use-angle=swiftshader",
-  "--enable-webgl",
-  "--ignore-gpu-blocklist",
-];
+// Without a graphics card the browser draws in software; asking for that on a machine that has one would waste it.
+const launchArgs = process.env.MED_EDU_GL === "gpu"
+  ? ["--ignore-gpu-blocklist", "--enable-gpu"]
+  : ["--use-gl=angle", "--use-angle=swiftshader", "--enable-webgl", "--ignore-gpu-blocklist", "--enable-unsafe-swiftshader"];
 let browser;
 let exitCode = 0;
 try {
@@ -164,7 +141,13 @@ try {
   }
 
   const page = await browser.newPage({ viewport: { width, height } });
-  await page.goto(`${baseUrl}/anatomy_viewer.html`, { waitUntil: "networkidle" });
+  const problems = [];
+  page.on("pageerror", (e) => problems.push(e.message));
+  page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
+  await page.goto(`${baseUrl}/anatomy_viewer.html`, { waitUntil: "load" });
+  await page.waitForFunction(() => window.viewerReady === true, null, { timeout: 60000 }).catch(() => {
+    throw new Error(`the 3D viewer did not start: ${problems.join(" | ") || "no message from the browser"}`);
+  });
 
   for (const job of jobs) {
     const scene = sb.scenes.find((s) => s.scene_id === job.scene_id);
@@ -177,70 +160,56 @@ try {
     const stillOnly = Boolean(job.still);
     fs.mkdirSync(path.dirname(outPath), { recursive: true });
 
+    problems.length = 0;
     let meshUrl = null;
     let mtlUrl = null;
     if (scene.asset_path && /\.(glb|gltf|obj)$/i.test(scene.asset_path)) {
       const absMesh = path.resolve(projectDir, scene.asset_path);
-      if (fs.existsSync(absMesh)) {
-        meshUrl = projectFileToUrl(absMesh);
-        if (/\.obj$/i.test(absMesh)) {
-          const candMtl = absMesh.replace(/\.obj$/i, ".mtl");
-          if (fs.existsSync(candMtl)) {
-            mtlUrl = projectFileToUrl(candMtl);
-          }
-        }
+      meshUrl = projectFileToUrl(absMesh);
+      if (!meshUrl) throw new Error(`${job.scene_id}: 3D file not found inside the project: ${scene.asset_path}`);
+      if (/\.obj$/i.test(absMesh)) {
+        // The OBJ names its own material file; the two do not have to share a name.
+        const named = /^\s*mtllib\s+(.+?)\s*$/m.exec(fs.readFileSync(absMesh, "utf8"))?.[1];
+        const mtl = named && path.resolve(path.dirname(absMesh), named.replace(/\\/g, "/"));
+        if (mtl && fs.existsSync(mtl)) mtlUrl = projectFileToUrl(mtl);
       }
     }
 
     let customSceneUrl = null;
-    const customRel = scene.custom_scene_script || `scenes/${scene.scene_id}.mjs`;
-    const customAbs = path.resolve(projectDir, customRel);
-    if (/\.(m?js)$/i.test(customAbs) && fs.existsSync(customAbs)) {
-      customSceneUrl = projectFileToUrl(customAbs);
+    const customAbs = path.resolve(projectDir, scene.custom_scene_script || `scenes/${scene.scene_id}.mjs`);
+    if (/\.m?js$/i.test(customAbs) && fs.existsSync(customAbs)) customSceneUrl = projectFileToUrl(customAbs);
+    if (scene.custom_scene_script && !customSceneUrl) throw new Error(`${job.scene_id}: custom scene script not found: ${scene.custom_scene_script}`);
+    if (!meshUrl && !customSceneUrl && !scene.anatomy_preset) {
+      throw new Error(`${job.scene_id}: no 3D model is named. Set anatomy_preset, or asset_path to a .glb, .gltf or .obj file.`);
     }
 
-    const preset = inferAnatomyPreset(scene, project);
-    const showCit = project.clinical?.show_on_screen_citations !== false;
-
-    await page.evaluate(
-      (cfg) => window.loadAnatomyScene(cfg),
-      {
-        title: scene.title,
-        engine: scene.engine_override || "3D ANATOMY",
-        meshUrl,
-        mtlUrl,
-        customSceneUrl,
-        preset,
-        width,
-        height,
-        aspectRatio: project.video.aspect_ratio || "16:9",
-        callouts: scene.callouts || [],
-        citationTag: showCit ? (scene.citation_tag || "") : "",
-        camera: scene.camera || null,
-        cutaway: scene.cutaway || { enabled: false },
-        motion: scene.motion || "orbit",
-        modelRotation: scene.model_rotation || null,
-        preserveScale: Boolean(scene.preserve_scale),
+    try {
+      await page.evaluate((cfg) => window.loadAnatomyScene(cfg), {
+        title: scene.title, meshUrl, mtlUrl, customSceneUrl, preset: scene.anatomy_preset, width, height, fps, seconds: scene.duration_sec,
+        media: job.media, boxes: job.boxes || [], scaleBar: job.scale_bar || null,
+        frameImage: job.frame_png ? `data:image/png;base64,${fs.readFileSync(job.frame_png).toString("base64")}` : null,
+        camera: scene.camera || null, cutaway: scene.cutaway || null, motion: scene.motion || "orbit", modelRotation: scene.model_rotation || null,
+        heartRateBpm: scene.heart_rate_bpm || null, preserveScale: Boolean(scene.preserve_scale),
         scaleFactor: typeof scene.scale_factor === "number" ? scene.scale_factor : null,
-        scaleBar: scene.scale_bar || null,
-        bgColor: brand?.palette?.background || "#07090d",
-        accentColor: brand?.palette?.accent_primary || "#22d3ee",
-        secondaryAccent: brand?.palette?.accent_secondary || "#facc15",
-        textColor: brand?.palette?.text_primary || "#f8fafc",
-      }
-    );
+        bgColor: brand?.palette?.background || "#07090d", accentColor: brand?.palette?.accent_primary || "#22d3ee", textColor: brand?.palette?.text_primary || "#f8fafc",
+        callouts: (scene.callouts || []).map((c) => (typeof c === "string" ? c : c.text)),
+      });
+    } catch (e) {
+      throw new Error(`${job.scene_id}: ${String(e.message).replace(/^page\.evaluate: (Error: )?/, "").split("\n")[0]}`);
+    }
+    const totalFrames = Math.max(1, Math.round(scene.duration_sec * fps));
 
     if (stillOnly) {
-      await page.evaluate(() => window.seekFrame(1, 3));
+      const at = scene.cutaway?.enabled ? 0.65 : 0.5; // a section is complete by then
+      await page.evaluate(({ f, n }) => window.seekFrame(f, n), { f: Math.round((totalFrames - 1) * at), n: totalFrames });
       await page.screenshot({ path: outPath });
     } else {
-      const totalFrames = Math.max(1, Math.round(scene.duration_sec * fps));
       const ff = spawn(
         "ffmpeg",
         [
           "-y", "-v", "error",
-          "-f", "image2pipe", "-vcodec", "png", "-framerate", String(fps), "-i", "-",
-          "-vf", "setsar=1,format=yuv420p",
+          "-f", "image2pipe", "-vcodec", "mjpeg", "-framerate", String(fps), "-i", "-",
+          "-vf", "scale=in_color_matrix=bt601:in_range=full:out_color_matrix=bt709:out_range=tv,setsar=1,format=yuv420p",
           "-c:v", "libx264", "-profile:v", "high", "-preset", "fast", "-pix_fmt", "yuv420p", "-crf", "18",
           "-r", String(fps), "-g", String(Math.max(1, fps)),
           "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
@@ -256,7 +225,7 @@ try {
 
       for (let f = 0; f < totalFrames; f++) {
         await page.evaluate(({ frame, total }) => window.seekFrame(frame, total), { frame: f, total: totalFrames });
-        const buf = await page.screenshot({ type: "png" });
+        const buf = await page.screenshot({ type: "jpeg", quality: 95 });
         if (!ff.stdin.write(buf)) {
           await new Promise((r) => ff.stdin.once("drain", r));
         }
@@ -268,7 +237,11 @@ try {
         break;
       }
     }
+    if (problems.length) throw new Error(`${job.scene_id}: ${problems[0]}`);
   }
+} catch (e) {
+  console.error(`Error: ${e.message}`);
+  exitCode = exitCode || 1;
 } finally {
   if (browser) {
     await Promise.race([

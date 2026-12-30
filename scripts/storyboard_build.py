@@ -9,25 +9,27 @@ import html
 import io
 import json
 import sys
-import textwrap
 from pathlib import Path
 from typing import Any
 
 from common import (
     TEMPLATES_DIR,
+    approval_problem,
+    approve_storyboard,
+    callout_texts,
     hex_to_rgb,
-    is_valid_scene_id,
     lint_storyboard_pedagogy,
     load_brand_kit,
     load_json,
     load_project,
-    load_ttf_font,
     resolve_safe_subpath,
     save_json,
     save_project,
     scene_content_hash,
-    utc_now,
+    unresolved_markers,
 )
+from overlay import draw_text, line_height, text_width, wrap_px
+from storyboard_checks import validate_storyboard
 
 
 def _md_cell(value: str) -> str:
@@ -49,22 +51,14 @@ def render_fallback_preview_still(
     out_png: Path,
     project_dir: Path,
 ) -> None:
-    """Create a branded preview frame (compositing scene asset if available) via Pillow."""
+    """Draw a planning card for a scene whose real engine is not available here."""
     from PIL import Image, ImageDraw
 
     aspect = project["video"]["aspect_ratio"]
-    is_vert = aspect == "9:16"
-    is_sq = aspect == "1:1"
     w, h = preview_dimensions(aspect)
     pal = brand["palette"]
     img = Image.new("RGB", (w, h), hex_to_rgb(pal["background"]))
     draw = ImageDraw.Draw(img)
-
-    f_head = load_ttf_font(18 if (is_vert or is_sq) else 20, bold=True)
-    f_tag = load_ttf_font(14, bold=True)
-    f_body = load_ttf_font(16)
-    f_chip = load_ttf_font(14, bold=True)
-    f_small = load_ttf_font(14)
 
     grid_rgb = hex_to_rgb(pal.get("grid_line", "#1E293B"))
     for gx in range(0, w, 48):
@@ -75,64 +69,38 @@ def render_fallback_preview_still(
     draw.rectangle([0, 0, w, 54], fill=hex_to_rgb(pal["surface"]))
     draw.rectangle([0, 52, w, 56], fill=hex_to_rgb(pal["accent_primary"]))
     mode_tag = scene.get("engine_override") or project["video"]["mode"]
-    title_clip = scene["title"][:32] if is_vert else (scene["title"][:40] if is_sq else scene["title"][:52])
-    draw.text((20, 15), f"{scene['scene_id']} | {title_clip}", fill=hex_to_rgb(pal["text_primary"]), font=f_head)
     badge_txt = f"{mode_tag} · {scene['duration_sec']}s"
-    draw.text((max(20, w - 210), 18), badge_txt[:26], fill=hex_to_rgb(pal["accent_primary"]), font=f_tag)
+    badge_w = text_width(badge_txt, 14, True)
+    head = wrap_px(f"{scene['scene_id']} | {scene['title']}", w - badge_w - 60, 19, True, max_lines=1)
+    draw_text(draw, (20, 13), head[0], hex_to_rgb(pal["text_primary"]), 19, True)
+    draw_text(draw, (w - badge_w - 20, 17), badge_txt, hex_to_rgb(pal["accent_primary"]), 14, True)
 
     stage_box = [24, 72, w - 24, int(h * 0.68)]
     draw.rounded_rectangle(stage_box, radius=14, fill=hex_to_rgb(pal["surface"]), outline=hex_to_rgb(pal.get("grid_line", "#1E293B")), width=2)
 
-    asset_rel = scene.get("asset_path")
-    asset_placed = False
-    if asset_rel:
-        cand = Path(asset_rel)
-        if not cand.is_absolute():
-            cand = project_dir / asset_rel
-        if cand.exists() and cand.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
-            try:
-                asset_im = Image.open(cand).convert("RGB")
-                box_w = stage_box[2] - stage_box[0] - 24
-                box_h = stage_box[3] - stage_box[1] - 24
-                asset_im.thumbnail((box_w, box_h))
-                ax = stage_box[0] + (stage_box[2] - stage_box[0] - asset_im.width) // 2
-                ay = stage_box[1] + (stage_box[3] - stage_box[1] - asset_im.height) // 2
-                img.paste(asset_im, (ax, ay))
-                asset_placed = True
-            except Exception:
-                pass
-
-    if not asset_placed:
-        y_cur = stage_box[1] + 20
-        draw.text((stage_box[0] + 20, y_cur), "VISUAL FRAME PREVIEW", fill=hex_to_rgb(pal["accent_secondary"]), font=f_tag)
-        y_cur += 26
-        wrap_w = 42 if is_vert else (56 if is_sq else 74)
-        for line in textwrap.wrap(scene.get("visual_directive", ""), width=wrap_w)[:7]:
-            draw.text((stage_box[0] + 20, y_cur), line, fill=hex_to_rgb(pal["text_primary"]), font=f_body)
-            y_cur += 23
-        callouts = scene.get("callouts", [])
-        if callouts:
-            y_cur += 12
-            draw.text((stage_box[0] + 20, y_cur), "ANATOMICAL / CLINICAL CALLOUTS", fill=hex_to_rgb(pal["accent_primary"]), font=f_tag)
-            y_cur += 24
-            cx = stage_box[0] + 20
-            for callout in callouts[:6]:
-                label = callout[:30]
-                cw = min(stage_box[2] - stage_box[0] - 40, max(100, len(label) * 9 + 24))
-                if cx + cw > stage_box[2] - 20:
-                    cx = stage_box[0] + 20
-                    y_cur += 36
-                if y_cur + 28 > stage_box[3] - 12:
-                    break
-                draw.rounded_rectangle(
-                    [cx, y_cur, cx + cw, y_cur + 28],
-                    radius=6,
-                    fill=hex_to_rgb(pal.get("surface_alt", pal["surface"])),
-                    outline=hex_to_rgb(pal["accent_primary"]),
-                    width=1,
-                )
-                draw.text((cx + 10, y_cur + 6), label, fill=hex_to_rgb(pal["text_primary"]), font=f_chip)
-                cx += cw + 10
+    x0, inner = stage_box[0] + 20, stage_box[2] - stage_box[0] - 40
+    y_cur = stage_box[1] + 16
+    draw_text(draw, (x0, y_cur), "PLAN ONLY: this scene could not be drawn here", hex_to_rgb(pal["accent_secondary"]), 14, True)
+    y_cur += 26
+    for line in wrap_px(scene.get("visual_directive", ""), inner, 16, max_lines=7):
+        draw_text(draw, (x0, y_cur), line, hex_to_rgb(pal["text_primary"]), 16)
+        y_cur += line_height(16)
+    y_cur += 12
+    cx = x0
+    for label in callout_texts(scene)[:6]:
+        label = wrap_px(label, inner - 24, 14, True, max_lines=1)[0]
+        cw = text_width(label, 14, True) + 22
+        if cx + cw > x0 + inner:
+            cx = x0
+            y_cur += 36
+        if y_cur + 28 > stage_box[3] - 12:
+            break
+        draw.rounded_rectangle(
+            [cx, y_cur, cx + cw, y_cur + 28], radius=6, width=1,
+            fill=hex_to_rgb(pal.get("surface_alt", pal["surface"])), outline=hex_to_rgb(pal["accent_primary"]),
+        )
+        draw_text(draw, (cx + 11, y_cur + 4), label, hex_to_rgb(pal["text_primary"]), 14, True)
+        cx += cw + 10
 
     sub_top = int(h * 0.72)
     draw.rounded_rectangle(
@@ -143,15 +111,14 @@ def render_fallback_preview_still(
         width=1,
     )
     caption_text = scene.get("subtitle_text") or scene.get("narration") or scene.get("on_screen_text") or ""
-    y_sub = sub_top + 14
-    draw.text((40, y_sub), f"SUBTITLE / NARRATION ({project['subtitles']['mode']})", fill=hex_to_rgb(pal["accent_primary"]), font=f_tag)
+    y_sub = sub_top + 12
+    draw_text(draw, (40, y_sub), f"SUBTITLE / NARRATION ({project['subtitles']['mode']})", hex_to_rgb(pal["accent_primary"]), 14, True)
     y_sub += 24
-    sub_wrap = 40 if is_vert else (54 if is_sq else 72)
-    for line in textwrap.wrap(caption_text, width=sub_wrap)[:3]:
-        draw.text((40, y_sub), line, fill=hex_to_rgb(pal["text_primary"]), font=f_small)
-        y_sub += 21
+    for line in wrap_px(caption_text, w - 80, 14, max_lines=3):
+        draw_text(draw, (40, y_sub), line, hex_to_rgb(pal["text_primary"]), 14)
+        y_sub += line_height(14)
     if scene.get("citation_tag") and project["clinical"].get("show_on_screen_citations"):
-        draw.text((40, h - 46), f"Source: {scene['citation_tag']}", fill=hex_to_rgb(pal["accent_secondary"]), font=f_tag)
+        draw_text(draw, (40, h - 46), f"Source: {scene['citation_tag']}", hex_to_rgb(pal["accent_secondary"]), 14, True)
 
     out_png.parent.mkdir(parents=True, exist_ok=True)
     img.save(out_png)
@@ -198,32 +165,34 @@ def main() -> int:
         return 2
 
     scenes: list[dict[str, Any]] = sb.get("scenes", [])
-    if not scenes:
-        print("ERROR: storyboard.json contains no scenes.", file=sys.stderr)
+    errors, check_warnings = validate_storyboard(project, scenes, project_dir)
+    if errors:
+        print(f"ERROR: storyboard.json has {len(errors)} problem(s) to fix:", file=sys.stderr)
+        for err in errors:
+            print(f"  - {err}", file=sys.stderr)
         return 2
 
+    markers = unresolved_markers(project_dir)
+    if args.approve and markers:
+        found = ", ".join(f"{name} ({n})" for name, n in markers.items())
+        print(
+            f"BLOCKED: cannot approve while facts are marked TODO, TBD or UNVERIFIED: {found}. "
+            "Check each one against a source, or take the claim out.",
+            file=sys.stderr,
+        )
+        return 3
+
     cursor = 0.0
-    any_scene_changed = False
     viewer_scenes: list[dict[str, Any]] = []
     for sc in scenes:
-        sid = str(sc.get("scene_id") or "")
-        if not is_valid_scene_id(sid):
-            print(f"ERROR: Invalid scene_id '{sid}'; must match ^S[0-9]{{2,3}}$ (e.g. S01).", file=sys.stderr)
-            return 2
-        dur = float(sc.get("duration_sec", 0))
-        if dur <= 0:
-            print(f"ERROR: Scene {sid} has invalid duration_sec={dur}.", file=sys.stderr)
-            return 2
+        sid = str(sc["scene_id"])
+        dur = float(sc["duration_sec"])
         sc["start_sec"] = round(cursor, 3)
         cursor += dur
         new_hash = scene_content_hash(sc, project, project_dir)
-        prev_hash = sc.get("content_hash")
-        prev_rendered_hash = sc.get("rendered_hash") or prev_hash
-        if prev_hash and prev_hash != new_hash:
-            any_scene_changed = True
         sc["content_hash"] = new_hash
-        # Invalidate render_status if scene spec changed since last render (prevents stale cache skips!)
-        if sc.get("render_status") == "rendered" and prev_rendered_hash != new_hash:
+        # A changed scene is no longer rendered, and its old preview no longer shows what will be made.
+        if sc.get("render_status") == "rendered" and sc.get("rendered_hash") != new_hash:
             sc["render_status"] = "previewed"
 
         preview_rel = sc.get("preview_image") or f"build/previews/{sid}.png"
@@ -236,11 +205,16 @@ def main() -> int:
 
         if args.force_previews or not preview_abs.exists():
             render_fallback_preview_still(sc, project, brand, preview_abs, project_dir)
+            sc["preview_hash"] = None
+        stale_preview = sc.get("preview_hash") not in (None, new_hash)
+        if stale_preview:
+            check_warnings.append(f"Scene {sid}: its preview shows an earlier version; run render_orchestrator.py --preview --scenes {sid}.")
         sc["preview_image"] = preview_rel
         if sc.get("render_status", "pending") == "pending":
             sc["render_status"] = "previewed"
 
         v_sc = dict(sc)
+        v_sc["callouts"] = callout_texts(sc)
         v_sc["preview_data_uri"] = file_to_data_uri(preview_abs)
         viewer_scenes.append(v_sc)
 
@@ -249,17 +223,17 @@ def main() -> int:
     save_json(sb_path, sb)
 
     project["scenes"] = scenes
+    reopened: str | None = None
     if args.approve:
         project["stage"] = "storyboard_approved"
-        project["gates"]["storyboard_approved"] = True
-        project["gates"]["storyboard_approved_at"] = utc_now()
-    elif project["gates"].get("storyboard_approved") and not any_scene_changed:
-        # Keep existing approved/rendered/mastered/qa_passed stage consistent when rebuilding viewer without edits
-        pass
+        approve_storyboard(project, scenes, project_dir)
+    elif project["gates"].get("storyboard_approved"):
+        reopened = approval_problem(project, scenes, project_dir)
+        if reopened:
+            project["stage"] = "storyboard_ready"
+            project["gates"]["storyboard_approved"] = False
     else:
         project["stage"] = "storyboard_ready"
-        if any_scene_changed:
-            project["gates"]["storyboard_approved"] = False
     save_project(project_dir, project)
 
     # 1. Markdown Storyboard Table
@@ -280,13 +254,17 @@ def main() -> int:
         end_s = sc["start_sec"] + float(sc["duration_sec"])
         txt = _md_cell(sc.get("narration") or sc.get("on_screen_text") or "")
         vis = _md_cell(sc.get("visual_directive", ""))
-        callouts = ", ".join(_md_cell(c) for c in sc.get("callouts", []))
+        callouts = ", ".join(_md_cell(c) for c in callout_texts(sc))
         if callouts:
             vis = f"{vis} *(Callouts: {callouts})*"
         md_lines.append(
             f"| `{sc['scene_id']}` | {sc['start_sec']:.1f}–{end_s:.1f}s | {_md_cell(sc['title'])} | {txt} | {vis} | {_md_cell(sc.get('citation_tag') or '—')} | `{sc['preview_image']}` |"
         )
     pedagogy_warnings = lint_storyboard_pedagogy(scenes, project["audio"]["sound_mode"])
+    if markers:
+        check_warnings.append("Facts still marked TODO, TBD or UNVERIFIED: " + ", ".join(f"{k} ({v})" for k, v in markers.items()))
+    if check_warnings:
+        md_lines += ["", "## Storyboard Checks (WARN)", ""] + [f"- [WARN] {cw}" for cw in check_warnings]
     md_lines.append("")
     if pedagogy_warnings:
         md_lines.append("## Pedagogical Pacing & Density Checks (WARN)")
@@ -311,7 +289,7 @@ def main() -> int:
         "clinical": project["clinical"],
         "brand_kit": project["brand_kit"],
         "total_duration_sec": total_dur,
-        "pedagogy_warnings": pedagogy_warnings,
+        "pedagogy_warnings": check_warnings + pedagogy_warnings,
         "scenes": viewer_scenes,
     }
     safe_json = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
@@ -328,6 +306,10 @@ def main() -> int:
             print(f"    [WARN] {pw}")
     else:
         print("  Pacing/Density: OK")
+    for cw in check_warnings[:12]:
+        print(f"  [WARN] {cw}")
+    if reopened:
+        print(f"  Gate 2   : REOPENED ({reopened}); show the new version and ask for approval again.")
     if args.approve:
         print("  Gate 2   : APPROVED in project.json")
     return 0
