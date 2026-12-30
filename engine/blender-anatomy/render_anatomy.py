@@ -7,6 +7,7 @@ Usage:
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import math
 import os
@@ -32,13 +33,45 @@ def parse_blender_args() -> dict[str, str | bool]:
     return parsed
 
 
-def normalize_imported_meshes(bpy: object, objects: list[object]) -> None:
-    """Center and normalize imported anatomical meshes (often in mm / body coordinates) to ~2.0 units at origin."""
+def hex_to_linear_rgba(hex_color: str, fallback: tuple[float, float, float, float] = (0.015, 0.022, 0.038, 1.0)) -> tuple[float, float, float, float]:
+    c = (hex_color or "").strip().lstrip("#")
+    if len(c) == 3:
+        c = "".join(ch * 2 for ch in c)
+    if len(c) != 6:
+        return fallback
+    try:
+        r, g, b = int(c[0:2], 16) / 255.0, int(c[2:4], 16) / 255.0, int(c[4:6], 16) / 255.0
+    except ValueError:
+        return fallback
+    def _lin(v: float) -> float:
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+    return (_lin(r), _lin(g), _lin(b), 1.0)
+
+
+def normalize_imported_meshes(
+    bpy: object,
+    objects: list[object],
+    preserve_scale: bool = False,
+    scale_factor: float | None = None,
+    model_rotation: list[float] | None = None,
+) -> object | None:
+    """Center and normalize imported anatomical meshes with optional orientation & scale preservation."""
     from mathutils import Vector  # type: ignore
 
     mesh_objs = [o for o in objects if getattr(o, "type", None) == "MESH"]
     if not mesh_objs:
-        return
+        return None
+
+    root = bpy.data.objects.new("NormalizedAnatomyRoot", None)  # type: ignore[attr-defined]
+    bpy.context.scene.collection.objects.link(root)  # type: ignore[attr-defined]
+    top_level = [o for o in objects if o.parent is None]
+    for obj in top_level:
+        obj.parent = root
+
+    if model_rotation and len(model_rotation) == 3:
+        root.rotation_euler = tuple(math.radians(float(a)) for a in model_rotation)
+        bpy.context.view_layer.update()  # type: ignore[attr-defined]
+
     min_v = Vector((float("inf"), float("inf"), float("inf")))
     max_v = Vector((float("-inf"), float("-inf"), float("-inf")))
     for obj in mesh_objs:
@@ -53,15 +86,18 @@ def normalize_imported_meshes(bpy: object, objects: list[object]) -> None:
     center = (min_v + max_v) * 0.5
     extent = (max_v - min_v).length
     if extent <= 1e-6 or not math.isfinite(extent):
-        return
-    scale = 2.0 / extent
-    root = bpy.data.objects.new("NormalizedAnatomyRoot", None)  # type: ignore[attr-defined]
-    bpy.context.scene.collection.objects.link(root)  # type: ignore[attr-defined]
-    top_level = [o for o in objects if o.parent is None]
-    for obj in top_level:
-        obj.parent = root
+        return root
+
+    if isinstance(scale_factor, (int, float)) and scale_factor > 0:
+        scale = float(scale_factor)
+    elif preserve_scale:
+        scale = 1.0
+    else:
+        scale = 2.0 / extent
+
     root.scale = (scale, scale, scale)
     root.location = (-center.x * scale, -center.y * scale, -center.z * scale)
+    return root
 
 
 def select_render_engine(bpy: object, bscene: object, still_only: bool) -> None:
@@ -85,6 +121,19 @@ def select_render_engine(bpy: object, bscene: object, still_only: bool) -> None:
             bscene.cycles.use_denoising = True  # type: ignore[attr-defined]
 
 
+def camera_base_yaw_pitch(view: str) -> tuple[float, float]:
+    mapping = {
+        "anterior": (0.0, 74.0),
+        "posterior": (180.0, 74.0),
+        "left_lateral": (90.0, 78.0),
+        "right_lateral": (-90.0, 78.0),
+        "superior": (0.0, 15.0),
+        "inferior": (0.0, 165.0),
+        "oblique": (-25.0, 70.0),
+    }
+    return mapping.get((view or "anterior").lower(), (0.0, 74.0))
+
+
 def main() -> int:
     import bpy  # type: ignore
 
@@ -96,6 +145,8 @@ def main() -> int:
 
     project = json.loads((project_dir / "project.json").read_text(encoding="utf-8"))
     sb = json.loads((project_dir / "storyboard.json").read_text(encoding="utf-8"))
+    brand_path = project_dir / "brand.json"
+    brand = json.loads(brand_path.read_text(encoding="utf-8")) if brand_path.exists() else {}
     sc = next((s for s in sb["scenes"] if s["scene_id"] == scene_id), None)
     if sc is None:
         raise ValueError(f"Scene {scene_id} not found in storyboard.json")
@@ -111,78 +162,115 @@ def main() -> int:
     bscene.frame_start = 1
     bscene.frame_end = 1 if still_only else total_frames
 
-    # Dark surgical studio world
+    # Brand-aware surgical studio world
+    pal = brand.get("palette", {})
     world = bpy.data.worlds.new("SurgicalStudio")
     bscene.world = world
     world.use_nodes = True
     bg = world.node_tree.nodes.get("Background")
     if bg:
-        bg.inputs[0].default_value = (0.015, 0.022, 0.038, 1.0)
-        bg.inputs[1].default_value = 0.6
+        bg.inputs[0].default_value = hex_to_linear_rgba(pal.get("background", "#07090D"))
+        bg.inputs[1].default_value = 0.7
 
-    # Import open anatomical mesh (.glb/.gltf/.obj) or create stylized tissue fallback
-    asset_rel = sc.get("asset_path")
-    imported = False
-    if asset_rel:
-        mesh_path = Path(asset_rel)
-        if not mesh_path.is_absolute():
-            mesh_path = project_dir / asset_rel
-        if mesh_path.is_file():
-            before_objs = set(bpy.data.objects)
-            ext = mesh_path.suffix.lower()
-            if ext in (".glb", ".gltf"):
-                bpy.ops.import_scene.gltf(filepath=str(mesh_path))
-                imported = True
-            elif ext == ".obj":
-                if hasattr(bpy.ops.wm, "obj_import"):
-                    bpy.ops.wm.obj_import(filepath=str(mesh_path))
-                else:
-                    bpy.ops.import_scene.obj(filepath=str(mesh_path))
-                imported = True
-            if imported:
-                new_objs = [o for o in bpy.data.objects if o not in before_objs]
-                normalize_imported_meshes(bpy, new_objs)
+    # Optional custom per-scene Blender hook (<P>/scenes/<SXX>.py defining build_scene(bpy, bscene, project, scene))
+    custom_script_rel = sc.get("custom_scene_script") or f"scenes/{scene_id}.py"
+    custom_script = (project_dir / custom_script_rel).resolve()
+    built_custom = False
+    try:
+        custom_script.relative_to(project_dir)
+    except ValueError:
+        custom_script = Path("")
+    if custom_script.is_file() and custom_script.suffix.lower() == ".py":
+        spec = importlib.util.spec_from_file_location(f"med_custom_{scene_id}", str(custom_script))
+        if spec and spec.loader:
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            if hasattr(mod, "build_scene"):
+                mod.build_scene(bpy, bscene, project, sc)
+                built_custom = True
 
-    if not imported:
-        bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=4, radius=1.0, location=(0, 0, 0))
-        obj = bpy.context.active_object
-        mat = bpy.data.materials.new("TissueMaterial")
-        mat.use_nodes = True
-        bsdf = mat.node_tree.nodes.get("Principled BSDF")
-        if bsdf:
-            bsdf.inputs["Base Color"].default_value = (0.62, 0.12, 0.14, 1.0)
-            bsdf.inputs["Roughness"].default_value = 0.35
-        obj.data.materials.append(mat)
+    if not built_custom:
+        asset_rel = sc.get("asset_path")
+        imported = False
+        if asset_rel:
+            mesh_path = Path(asset_rel)
+            if not mesh_path.is_absolute():
+                mesh_path = (project_dir / asset_rel).resolve()
+            if mesh_path.is_file():
+                before_objs = set(bpy.data.objects)
+                ext = mesh_path.suffix.lower()
+                if ext in (".glb", ".gltf"):
+                    bpy.ops.import_scene.gltf(filepath=str(mesh_path))
+                    imported = True
+                elif ext == ".obj":
+                    if hasattr(bpy.ops.wm, "obj_import"):
+                        bpy.ops.wm.obj_import(filepath=str(mesh_path))
+                    else:
+                        bpy.ops.import_scene.obj(filepath=str(mesh_path))
+                    imported = True
+                if imported:
+                    new_objs = [o for o in bpy.data.objects if o not in before_objs]
+                    normalize_imported_meshes(
+                        bpy,
+                        new_objs,
+                        preserve_scale=bool(sc.get("preserve_scale", False)),
+                        scale_factor=sc.get("scale_factor"),
+                        model_rotation=sc.get("model_rotation"),
+                    )
 
-    # 3-point surgical lighting
-    for name, loc, energy, color in [
-        ("KeyLight", (3.5, -3.5, 4.0), 450, (1.0, 0.98, 0.96)),
-        ("FillLight", (-3.5, -2.0, 2.0), 160, (0.75, 0.88, 1.0)),
-        ("RimLight", (0.0, 4.0, 3.0), 280, (0.15, 0.82, 0.95)),
-    ]:
-        ldata = bpy.data.lights.new(name=name, type="AREA")
-        ldata.energy = energy
-        ldata.color = color
-        lobj = bpy.data.objects.new(name=name, object_data=ldata)
-        bscene.collection.objects.link(lobj)
-        lobj.location = loc
+        if not imported:
+            bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=4, radius=1.0, location=(0, 0, 0))
+            obj = bpy.context.active_object
+            mat = bpy.data.materials.new("TissueMaterial")
+            mat.use_nodes = True
+            bsdf = mat.node_tree.nodes.get("Principled BSDF")
+            if bsdf:
+                bsdf.inputs["Base Color"].default_value = (0.62, 0.12, 0.14, 1.0)
+                bsdf.inputs["Roughness"].default_value = 0.35
+            obj.data.materials.append(mat)
 
-    # Camera orbit rig
-    cam_data = bpy.data.cameras.new("AnatomyCam")
-    cam_obj = bpy.data.objects.new("AnatomyCam", cam_data)
-    bscene.collection.objects.link(cam_obj)
-    bscene.camera = cam_obj
+        # 3-point surgical lighting tinted with brand accent rim
+        rim_rgba = hex_to_linear_rgba(pal.get("accent_primary", "#22D3EE"), (0.15, 0.82, 0.95, 1.0))
+        for name, loc, energy, color in [
+            ("KeyLight", (3.5, -3.5, 4.0), 450, (1.0, 0.98, 0.96)),
+            ("FillLight", (-3.5, -2.0, 2.0), 160, (0.75, 0.88, 1.0)),
+            ("RimLight", (0.0, 4.0, 3.0), 280, rim_rgba[:3]),
+        ]:
+            ldata = bpy.data.lights.new(name=name, type="AREA")
+            ldata.energy = energy
+            ldata.color = color
+            lobj = bpy.data.objects.new(name=name, object_data=ldata)
+            bscene.collection.objects.link(lobj)
+            lobj.location = loc
 
-    pivot = bpy.data.objects.new("OrbitPivot", None)
-    bscene.collection.objects.link(pivot)
-    cam_obj.parent = pivot
-    cam_obj.location = (0.0, -4.2, 1.2)
-    cam_obj.rotation_euler = (math.radians(74), 0.0, 0.0)
+        # Anatomical camera viewpoint & opt-in motion
+        cam_cfg = sc.get("camera") or {}
+        base_yaw_deg, pitch_deg = camera_base_yaw_pitch(str(cam_cfg.get("view", "anterior")))
+        dist = float(cam_cfg.get("distance", 4.2))
+        elev = float(cam_cfg.get("elevation", 1.2))
+        motion = str(sc.get("motion") or "orbit").lower()
+        orbit_deg = float(cam_cfg.get("orbit_deg", 360.0 if motion == "turntable" else (0.0 if motion == "static" else 42.0)))
 
-    pivot.rotation_euler = (0.0, 0.0, math.radians(-18))
-    pivot.keyframe_insert(data_path="rotation_euler", frame=1)
-    pivot.rotation_euler = (0.0, 0.0, math.radians(28))
-    pivot.keyframe_insert(data_path="rotation_euler", frame=max(2, total_frames))
+        cam_data = bpy.data.cameras.new("AnatomyCam")
+        cam_obj = bpy.data.objects.new("AnatomyCam", cam_data)
+        bscene.collection.objects.link(cam_obj)
+        bscene.camera = cam_obj
+
+        pivot = bpy.data.objects.new("OrbitPivot", None)
+        bscene.collection.objects.link(pivot)
+        target = cam_cfg.get("target")
+        if isinstance(target, list) and len(target) == 3:
+            pivot.location = tuple(float(v) for v in target)
+        cam_obj.parent = pivot
+        cam_obj.location = (0.0, -dist, elev)
+        cam_obj.rotation_euler = (math.radians(pitch_deg), 0.0, 0.0)
+
+        start_yaw = base_yaw_deg - orbit_deg * 0.4
+        end_yaw = start_yaw + orbit_deg
+        pivot.rotation_euler = (0.0, 0.0, math.radians(start_yaw))
+        pivot.keyframe_insert(data_path="rotation_euler", frame=1)
+        pivot.rotation_euler = (0.0, 0.0, math.radians(end_yaw))
+        pivot.keyframe_insert(data_path="rotation_euler", frame=max(2, total_frames))
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     bscene.render.use_file_extension = False
@@ -200,7 +288,6 @@ def main() -> int:
         bscene.render.filepath = str(out_path)
         bpy.ops.render.render(animation=True)
         if not out_path.exists():
-            # Handle Blender versions that append frame ranges even with use_file_extension=False
             candidates = sorted(out_path.parent.glob(f"{out_path.stem}*{out_path.suffix}"))
             if candidates:
                 candidates[-1].replace(out_path)

@@ -12,6 +12,7 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,28 @@ GLOSSARIES_DIR = TEMPLATES_DIR / "glossaries"
 USER_BRANDS_DIR = Path.home() / ".config" / "med-edu-video-studio" / "brands"
 
 _HEX_COLOR_RE = re.compile(r"^#?(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
+_SAFE_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
+_SCENE_ID_RE = re.compile(r"^S[0-9]{2,3}$")
+_PHI_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("MRN / Medical Record Number", re.compile(r"\b(?:MRN|Medical\s+Record\s*(?:No\.?|#|Number)?)\s*[:#-]?\s*[A-Z0-9-]{4,}\b", re.IGNORECASE)),
+    ("SSN-like identifier", re.compile(r"\b\d{3}-\d{2}-\d{4}\b")),
+    ("Date of birth", re.compile(r"\b(?:DOB|Date\s+of\s+Birth)\s*[:#-]?\s*\d{1,4}[/-]\d{1,2}[/-]\d{1,4}\b", re.IGNORECASE)),
+    ("Patient name tag", re.compile(r"\bPatient\s+Name\s*:\s*[A-Z][a-z]+(?:\s+[A-Z][a-z]+)+")),
+)
+
+
+def configure_utf8_stdio() -> None:
+    """Prevent Windows cp1252 crashes when printing Unicode clinical symbols (·, →, ≥, ±, ²)."""
+    for stream in (sys.stdout, sys.stderr):
+        reconf = getattr(stream, "reconfigure", None)
+        if callable(reconf):
+            try:
+                reconf(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
+configure_utf8_stdio()
 
 
 def utc_now() -> str:
@@ -37,9 +60,54 @@ def is_valid_hex_color(value: str) -> bool:
     return bool(value and _HEX_COLOR_RE.match(value.strip()))
 
 
+def normalize_hex_color(value: str, fallback: str = "#0B1220") -> str:
+    """Validate and normalize a hex color to canonical #RRGGBB (prevents FFmpeg filter injection)."""
+    if not isinstance(value, str) or not is_valid_hex_color(value):
+        return fallback
+    c = value.strip().lstrip("#")
+    if len(c) == 3:
+        c = "".join(ch * 2 for ch in c)
+    return f"#{c.upper()}"
+
+
+def is_valid_scene_id(scene_id: str) -> bool:
+    return bool(isinstance(scene_id, str) and _SCENE_ID_RE.match(scene_id))
+
+
+def resolve_safe_subpath(base_dir: Path, target: str | Path) -> Path:
+    """Resolve target under base_dir and reject path traversal or symlink escapes."""
+    base_real = base_dir.resolve()
+    raw_path = Path(target)
+    candidate = raw_path if raw_path.is_absolute() else (base_real / raw_path)
+    resolved = candidate.resolve()
+    try:
+        resolved.relative_to(base_real)
+    except ValueError as exc:
+        raise ValueError(f"Unsafe path outside project workspace: '{target}' -> '{resolved}'") from exc
+    return resolved
+
+
+def detect_phi_warnings(text: str) -> list[str]:
+    """Lightweight heuristic scan for potential patient PHI patterns before cloud API submission."""
+    if not text:
+        return []
+    hits: list[str] = []
+    for label, pat in _PHI_PATTERNS:
+        if pat.search(text):
+            hits.append(label)
+    return hits
+
+
+def is_offline_mode() -> bool:
+    return os.environ.get("MED_EDU_OFFLINE", "").strip().lower() in {"1", "true", "yes"}
+
+
 def load_json(path: Path) -> Any:
-    with path.open("r", encoding="utf-8") as fh:
-        return json.load(fh)
+    try:
+        with path.open("r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Malformed JSON in {path} (line {exc.lineno}, col {exc.colno}): {exc.msg}") from exc
 
 
 def save_json(path: Path, data: Any) -> None:
@@ -59,7 +127,10 @@ def load_project(project_dir: Path) -> dict[str, Any]:
     project_file = project_dir / "project.json"
     if not project_file.exists():
         raise FileNotFoundError(f"project.json not found in {project_dir}")
-    return load_json(project_file)
+    data = load_json(project_file)
+    if not isinstance(data, dict):
+        raise ValueError(f"project.json in {project_dir} must be a JSON object.")
+    return data
 
 
 def save_project(project_dir: Path, project: dict[str, Any]) -> None:
@@ -68,22 +139,82 @@ def save_project(project_dir: Path, project: dict[str, Any]) -> None:
 
 
 def find_brand_kit(kit_id: str) -> Path | None:
+    """Safely look up a brand kit by validated ID (rejects path traversal like '../')."""
+    if not isinstance(kit_id, str) or not _SAFE_ID_RE.match(kit_id.strip()):
+        return None
+    clean_id = kit_id.strip()
     for base in (USER_BRANDS_DIR, BRANDS_DIR):
-        candidate = base / f"{kit_id}.json"
-        if candidate.exists():
+        if not base.exists():
+            continue
+        candidate = (base / f"{clean_id}.json").resolve()
+        try:
+            candidate.relative_to(base.resolve())
+        except ValueError:
+            continue
+        if candidate.is_file():
             return candidate
     return None
+
+
+def _sanitize_brand_palette(brand: dict[str, Any]) -> dict[str, Any]:
+    """Ensure every palette color in a loaded brand kit is a safe #RRGGBB hex string."""
+    pal = brand.get("palette")
+    if not isinstance(pal, dict):
+        return brand
+    defaults = {
+        "background": "#0B1220",
+        "surface": "#131F33",
+        "surface_alt": "#1B2B45",
+        "grid_line": "#1E293B",
+        "text_primary": "#F1F5F9",
+        "text_secondary": "#CBD5E1",
+        "accent_primary": "#38BDF8",
+        "accent_secondary": "#F59E0B",
+        "clinical_positive": "#34D399",
+        "clinical_alert": "#F87171",
+    }
+    for key, fallback in defaults.items():
+        if key in pal:
+            pal[key] = normalize_hex_color(str(pal[key]), fallback)
+    if isinstance(pal.get("data_series"), list):
+        pal["data_series"] = [normalize_hex_color(str(c), "#38BDF8") for c in pal["data_series"]]
+    return brand
 
 
 def load_brand_kit(project_dir: Path, kit_id: str | None = None) -> dict[str, Any]:
     local_copy = project_dir / "brand.json"
     if local_copy.exists() and kit_id is None:
-        return load_json(local_copy)
+        return _sanitize_brand_palette(load_json(local_copy))
     target_id = kit_id or "clinical-dark-studio"
     path = find_brand_kit(target_id)
     if path is None:
         raise FileNotFoundError(f"Brand kit '{target_id}' not found.")
-    return load_json(path)
+    return _sanitize_brand_palette(load_json(path))
+
+
+def unique_dest_path(dest_dir: Path, filename: str, src_path: Path | None = None) -> Path:
+    """Return a non-colliding path inside dest_dir (reuses exact same file, suffixes duplicates)."""
+    safe_name = Path(filename).name or "asset"
+    candidate = dest_dir / safe_name
+    if not candidate.exists():
+        return candidate
+    if src_path is not None and candidate.resolve() == src_path.resolve():
+        return candidate
+    # Reuse if byte-identical to avoid needless duplicates
+    if src_path is not None and src_path.is_file() and candidate.is_file():
+        if src_path.stat().st_size == candidate.stat().st_size:
+            h1 = hashlib.sha256(src_path.read_bytes()).digest()
+            h2 = hashlib.sha256(candidate.read_bytes()).digest()
+            if h1 == h2:
+                return candidate
+    stem = candidate.stem
+    suffix = candidate.suffix
+    idx = 2
+    while True:
+        alt = dest_dir / f"{stem}_{idx}{suffix}"
+        if not alt.exists():
+            return alt
+        idx += 1
 
 
 def scene_content_hash(
@@ -107,7 +238,16 @@ def scene_content_hash(
         "asset_path": scene.get("asset_path"),
         "callouts": scene.get("callouts", []),
         "citation_tag": scene.get("citation_tag"),
+        "fade_edges": bool(scene.get("fade_edges", False)),
+        "camera": scene.get("camera"),
+        "cutaway": scene.get("cutaway"),
+        "motion": scene.get("motion"),
+        "model_rotation": scene.get("model_rotation"),
+        "preserve_scale": scene.get("preserve_scale"),
+        "scale_bar": scene.get("scale_bar"),
+        "custom_scene_script": scene.get("custom_scene_script"),
         "mode": video.get("mode"),
+        "scene_style": video.get("scene_style"),
         "engines_3d": video.get("engines_3d", []),
         "aspect_ratio": video.get("aspect_ratio"),
         "width": video.get("width"),
@@ -124,15 +264,16 @@ def scene_content_hash(
         payload["brand_mtime_ns"] = bst.st_mtime_ns
         payload["brand_size"] = bst.st_size
 
-    asset_path = scene.get("asset_path")
-    if asset_path:
-        resolved = Path(asset_path)
-        if not resolved.is_absolute():
-            resolved = base_dir / asset_path
-        if resolved.exists() and resolved.is_file():
-            st = resolved.stat()
-            payload["asset_mtime_ns"] = st.st_mtime_ns
-            payload["asset_size"] = st.st_size
+    for path_key, hash_prefix in (("asset_path", "asset"), ("custom_scene_script", "script")):
+        raw_p = scene.get(path_key)
+        if raw_p:
+            resolved = Path(raw_p)
+            if not resolved.is_absolute():
+                resolved = base_dir / raw_p
+            if resolved.exists() and resolved.is_file():
+                st = resolved.stat()
+                payload[f"{hash_prefix}_mtime_ns"] = st.st_mtime_ns
+                payload[f"{hash_prefix}_size"] = st.st_size
     encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()[:16]
 
@@ -177,11 +318,12 @@ def escape_ffmpeg_filter_path(path: Path) -> str:
     return s
 
 
-@functools.lru_cache(maxsize=32)
+@functools.lru_cache(maxsize=64)
 def load_ttf_font(size: int, bold: bool = False) -> Any:
     """Load a crisp cross-platform TrueType sans-serif font for Pillow rendering."""
     from PIL import ImageFont
 
+    size = max(10, int(size))
     regular_candidates = [
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
@@ -222,8 +364,38 @@ def which_any(*names: str) -> str | None:
     return None
 
 
+def find_browser_binary() -> str | None:
+    """Locate Chrome/Chromium/Edge on PATH or standard Windows/macOS install locations."""
+    found = which_any("google-chrome", "chromium", "chromium-browser", "chrome", "msedge")
+    if found:
+        return found
+    sys_name = platform.system().lower()
+    extra: list[str] = []
+    if sys_name == "windows":
+        prog = os.environ.get("PROGRAMFILES", r"C:\Program Files")
+        prog86 = os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")
+        local_app = os.environ.get("LOCALAPPDATA", "")
+        extra = [
+            os.path.join(prog, "Google", "Chrome", "Application", "chrome.exe"),
+            os.path.join(prog86, "Google", "Chrome", "Application", "chrome.exe"),
+            os.path.join(local_app, "Google", "Chrome", "Application", "chrome.exe"),
+            os.path.join(prog, "Microsoft", "Edge", "Application", "msedge.exe"),
+            os.path.join(prog86, "Microsoft", "Edge", "Application", "msedge.exe"),
+        ]
+    elif sys_name == "darwin":
+        extra = [
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+            "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        ]
+    for path in extra:
+        if path and os.path.isfile(path):
+            return path
+    return None
+
+
 def probe_media_duration(media_path: Path) -> float | None:
-    ffprobe = which_any("ffprobe")
+    ffprobe = which_any("ffprobe", "ffprobe.exe")
     if not ffprobe or not media_path.exists():
         return None
     cmd = [
@@ -268,12 +440,12 @@ def detect_hardware() -> dict[str, Any]:
         "cpu_count": os.cpu_count() or 2,
         "has_gpu": has_gpu,
         "gpu": gpu_info,
-        "ffmpeg": which_any("ffmpeg"),
-        "ffprobe": which_any("ffprobe"),
-        "node": which_any("node"),
-        "npm": which_any("npm"),
-        "blender": which_any("blender"),
-        "chrome": which_any("google-chrome", "chromium", "chromium-browser", "chrome"),
+        "ffmpeg": which_any("ffmpeg", "ffmpeg.exe"),
+        "ffprobe": which_any("ffprobe", "ffprobe.exe"),
+        "node": which_any("node", "node.exe"),
+        "npm": which_any("npm.cmd", "npm"),
+        "blender": which_any("blender", "blender.exe"),
+        "chrome": find_browser_binary(),
     }
 
 

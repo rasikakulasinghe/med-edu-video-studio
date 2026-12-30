@@ -11,12 +11,15 @@ import re
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
 
 from common import (
+    detect_phi_warnings,
     escape_ffmpeg_concat_path,
+    is_offline_mode,
     load_project,
     probe_media_duration,
     save_json,
@@ -24,10 +27,16 @@ from common import (
     which_any,
 )
 
+_SAFE_VOICE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+# Common clinical/academic abbreviations that must NOT trigger sentence-boundary splits
+_ABBREV_RE = re.compile(
+    r"\b(?:Dr|Mr|Mrs|Ms|Prof|Fig|Tab|vs|No|Vol|approx|al|e\.g|i\.e|i\.v|i\.m|p\.o|q\.d|b\.i\.d|t\.i\.d)\.$",
+    re.IGNORECASE,
+)
+
 
 def estimate_word_timings(text: str, total_duration: float) -> list[dict[str, Any]]:
     """Deterministic syllable-weighted word timing fallback when Whisper is unavailable."""
-    # Preserve clinical Unicode tokens (e.g. β-blocker, µg/kg, CO₂, ≥40)
     raw_words = [tok.strip(".,;:?!()[]\"'") for tok in text.split()]
     words = [w for w in raw_words if any(ch.isalnum() for ch in w)]
     if not words:
@@ -48,19 +57,37 @@ def estimate_word_timings(text: str, total_duration: float) -> list[dict[str, An
     return out
 
 
+def _split_clinical_sentences(text: str) -> list[str]:
+    """Split text into sentences while preserving clinical abbreviations (Dr., vs., Fig., e.g.)."""
+    sentences: list[str] = []
+    for para in text.splitlines():
+        para = para.strip()
+        if not para:
+            continue
+        raw_parts = re.split(r"(?<=[.!?])\s+", para)
+        merged: list[str] = []
+        for part in raw_parts:
+            part = part.strip()
+            if not part:
+                continue
+            if merged and _ABBREV_RE.search(merged[-1]):
+                merged[-1] = f"{merged[-1]} {part}"
+            else:
+                merged.append(part)
+        sentences.extend(merged)
+    return sentences
+
+
 def chunk_text_for_tts(text: str, max_chars: int = 3500) -> list[str]:
-    """Split long medical lecture scripts on sentence/paragraph boundaries for TTS API limits."""
+    """Split long medical lecture scripts on safe clinical sentence boundaries for TTS API limits."""
     text = text.strip()
     if len(text) <= max_chars:
         return [text] if text else []
-    sentences = re.split(r"(?<=[.!?])\s+|\n+", text)
+    sentences = _split_clinical_sentences(text)
     chunks: list[str] = []
     buf: list[str] = []
     buf_len = 0
     for sent in sentences:
-        sent = sent.strip()
-        if not sent:
-            continue
         if buf and buf_len + len(sent) + 1 > max_chars:
             chunks.append(" ".join(buf))
             buf = [sent]
@@ -97,11 +124,12 @@ def concat_wavs(wav_parts: list[Path], out_wav: Path, ffmpeg: str) -> None:
 
 
 def transcribe_with_whisper(wav_path: Path) -> tuple[str, list[dict[str, Any]]] | None:
-    """Use faster-whisper or openai-whisper if installed locally."""
+    """Use faster-whisper or openai-whisper if installed locally (honors MED_EDU_OFFLINE=1)."""
+    offline = is_offline_mode()
     try:
         from faster_whisper import WhisperModel  # type: ignore
 
-        model = WhisperModel("base", device="cpu", compute_type="int8")
+        model = WhisperModel("base", device="cpu", compute_type="int8", local_files_only=offline)
         segments, _ = model.transcribe(str(wav_path), word_timestamps=True)
         words: list[dict[str, Any]] = []
         texts: list[str] = []
@@ -115,7 +143,13 @@ def transcribe_with_whisper(wav_path: Path) -> tuple[str, list[dict[str, Any]]] 
     except ImportError:
         pass
     except Exception as exc:
-        print(f"Note: faster-whisper failed ({exc}); falling back.", file=sys.stderr)
+        print(f"Note: faster-whisper unavailable ({exc}); falling back.", file=sys.stderr)
+
+    if offline:
+        # openai-whisper has no local_files_only flag and may attempt network download if uncached
+        cache_file = Path.home() / ".cache" / "whisper" / "base.pt"
+        if not cache_file.exists():
+            return None
 
     try:
         import whisper  # type: ignore
@@ -132,13 +166,22 @@ def transcribe_with_whisper(wav_path: Path) -> tuple[str, list[dict[str, Any]]] 
     except ImportError:
         return None
     except Exception as exc:
-        print(f"Note: openai-whisper failed ({exc}); falling back.", file=sys.stderr)
+        print(f"Note: openai-whisper unavailable ({exc}); falling back.", file=sys.stderr)
         return None
 
 
 def synthesize_tts(provider: str, text: str, out_wav: Path, voice_id: str = "") -> None:
     out_wav.parent.mkdir(parents=True, exist_ok=True)
-    ffmpeg = which_any("ffmpeg")
+    ffmpeg = which_any("ffmpeg", "ffmpeg.exe")
+
+    if provider in {"gemini", "elevenlabs"}:
+        phi_hits = detect_phi_warnings(text)
+        if phi_hits:
+            print(
+                f"WARNING (PHI Check): Script contains potential PHI pattern(s) ({', '.join(phi_hits)}) "
+                f"before sending to external {provider} TTS API — verify de-identification.",
+                file=sys.stderr,
+            )
 
     if provider == "kokoro":
         try:
@@ -173,6 +216,8 @@ def synthesize_tts(provider: str, text: str, out_wav: Path, voice_id: str = "") 
         if not ffmpeg:
             raise RuntimeError("ffmpeg required to wrap Gemini PCM audio into WAV.")
         voice = voice_id or "Charon"
+        if not _SAFE_VOICE_ID_RE.match(voice):
+            raise RuntimeError(f"Invalid Gemini voice ID: '{voice}'")
         url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent"
         parts = chunk_text_for_tts(text, max_chars=3500)
         wav_parts: list[Path] = []
@@ -196,7 +241,7 @@ def synthesize_tts(provider: str, text: str, out_wav: Path, voice_id: str = "") 
                 try:
                     b64 = data["candidates"][0]["content"]["parts"][0]["inlineData"]["data"]
                 except (KeyError, IndexError, TypeError) as exc:
-                    raise RuntimeError(f"Gemini TTS returned no audio payload: {data}") from exc
+                    raise RuntimeError("Gemini TTS returned no audio payload.") from exc
                 raw_pcm = out_wav.with_suffix(f".part{idx}.pcm")
                 part_wav = out_wav.with_suffix(f".part{idx}.wav")
                 try:
@@ -222,7 +267,9 @@ def synthesize_tts(provider: str, text: str, out_wav: Path, voice_id: str = "") 
         if not ffmpeg:
             raise RuntimeError("ffmpeg required to convert ElevenLabs MP3 to WAV.")
         voice = voice_id or "21m00Tcm4TlvDq8ikWAM"
-        url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice}"
+        if not _SAFE_VOICE_ID_RE.match(voice):
+            raise RuntimeError(f"Invalid ElevenLabs voice ID: '{voice}' (alphanumeric, '-', '_' only).")
+        url = f"https://api.elevenlabs.io/v1/text-to-speech/{urllib.parse.quote(voice, safe='')}"
         parts = chunk_text_for_tts(text, max_chars=4000)
         wav_parts = []
         try:
@@ -266,7 +313,12 @@ def main() -> int:
     args = parser.parse_args()
 
     project_dir = Path(args.project_dir).resolve()
-    project = load_project(project_dir)
+    try:
+        project = load_project(project_dir)
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+
     script_path = project_dir / "script.txt"
     script_text = script_path.read_text(encoding="utf-8").strip() if script_path.exists() else ""
     out_wav = project_dir / "build" / "voice.wav"
@@ -284,7 +336,7 @@ def main() -> int:
         print(f"Estimated timing written to {words_path} ({len(words)} words across {target_dur:.2f}s)")
         return 0
 
-    ffmpeg = which_any("ffmpeg")
+    ffmpeg = which_any("ffmpeg", "ffmpeg.exe")
     out_wav.parent.mkdir(parents=True, exist_ok=True)
     try:
         if args.audio:
@@ -302,7 +354,7 @@ def main() -> int:
             project["audio"]["tts_provider"] = "user_upload"
             project["intake"]["has_audio"] = True
         elif args.tts:
-            if args.tts in {"gemini", "elevenlabs"} and os.environ.get("MED_EDU_OFFLINE", "").strip().lower() in {"1", "true", "yes"}:
+            if args.tts in {"gemini", "elevenlabs"} and is_offline_mode():
                 print(
                     f"ERROR: Cloud TTS provider '{args.tts}' is disabled in offline mode (MED_EDU_OFFLINE=1). "
                     "Use --audio <file>, --tts kokoro, or --estimate-only.",

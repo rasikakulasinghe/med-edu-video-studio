@@ -16,11 +16,13 @@ from typing import Any
 from common import (
     TEMPLATES_DIR,
     hex_to_rgb,
+    is_valid_scene_id,
     lint_storyboard_pedagogy,
     load_brand_kit,
     load_json,
     load_project,
     load_ttf_font,
+    resolve_safe_subpath,
     save_json,
     save_project,
     scene_content_hash,
@@ -30,6 +32,14 @@ from common import (
 
 def _md_cell(value: str) -> str:
     return (value or "").replace("\n", " ").replace("|", "\\|").strip()
+
+
+def preview_dimensions(aspect_ratio: str) -> tuple[int, int]:
+    if aspect_ratio == "9:16":
+        return (540, 960)
+    if aspect_ratio == "1:1":
+        return (720, 720)
+    return (960, 540)
 
 
 def render_fallback_preview_still(
@@ -42,13 +52,15 @@ def render_fallback_preview_still(
     """Create a branded preview frame (compositing scene asset if available) via Pillow."""
     from PIL import Image, ImageDraw
 
-    is_vert = project["video"]["aspect_ratio"] == "9:16"
-    w, h = (540, 960) if is_vert else (960, 540)
+    aspect = project["video"]["aspect_ratio"]
+    is_vert = aspect == "9:16"
+    is_sq = aspect == "1:1"
+    w, h = preview_dimensions(aspect)
     pal = brand["palette"]
     img = Image.new("RGB", (w, h), hex_to_rgb(pal["background"]))
     draw = ImageDraw.Draw(img)
 
-    f_head = load_ttf_font(18 if is_vert else 20, bold=True)
+    f_head = load_ttf_font(18 if (is_vert or is_sq) else 20, bold=True)
     f_tag = load_ttf_font(14, bold=True)
     f_body = load_ttf_font(16)
     f_chip = load_ttf_font(14, bold=True)
@@ -63,7 +75,7 @@ def render_fallback_preview_still(
     draw.rectangle([0, 0, w, 54], fill=hex_to_rgb(pal["surface"]))
     draw.rectangle([0, 52, w, 56], fill=hex_to_rgb(pal["accent_primary"]))
     mode_tag = scene.get("engine_override") or project["video"]["mode"]
-    title_clip = scene["title"][:32] if is_vert else scene["title"][:52]
+    title_clip = scene["title"][:32] if is_vert else (scene["title"][:40] if is_sq else scene["title"][:52])
     draw.text((20, 15), f"{scene['scene_id']} | {title_clip}", fill=hex_to_rgb(pal["text_primary"]), font=f_head)
     badge_txt = f"{mode_tag} · {scene['duration_sec']}s"
     draw.text((max(20, w - 210), 18), badge_txt[:26], fill=hex_to_rgb(pal["accent_primary"]), font=f_tag)
@@ -94,7 +106,8 @@ def render_fallback_preview_still(
         y_cur = stage_box[1] + 20
         draw.text((stage_box[0] + 20, y_cur), "VISUAL FRAME PREVIEW", fill=hex_to_rgb(pal["accent_secondary"]), font=f_tag)
         y_cur += 26
-        for line in textwrap.wrap(scene.get("visual_directive", ""), width=42 if is_vert else 74)[:7]:
+        wrap_w = 42 if is_vert else (56 if is_sq else 74)
+        for line in textwrap.wrap(scene.get("visual_directive", ""), width=wrap_w)[:7]:
             draw.text((stage_box[0] + 20, y_cur), line, fill=hex_to_rgb(pal["text_primary"]), font=f_body)
             y_cur += 23
         callouts = scene.get("callouts", [])
@@ -133,7 +146,8 @@ def render_fallback_preview_still(
     y_sub = sub_top + 14
     draw.text((40, y_sub), f"SUBTITLE / NARRATION ({project['subtitles']['mode']})", fill=hex_to_rgb(pal["accent_primary"]), font=f_tag)
     y_sub += 24
-    for line in textwrap.wrap(caption_text, width=40 if is_vert else 72)[:3]:
+    sub_wrap = 40 if is_vert else (54 if is_sq else 72)
+    for line in textwrap.wrap(caption_text, width=sub_wrap)[:3]:
         draw.text((40, y_sub), line, fill=hex_to_rgb(pal["text_primary"]), font=f_small)
         y_sub += 21
     if scene.get("citation_tag") and project["clinical"].get("show_on_screen_citations"):
@@ -171,37 +185,55 @@ def main() -> int:
     args = parser.parse_args()
 
     project_dir = Path(args.project_dir).resolve()
-    project = load_project(project_dir)
-    brand = load_brand_kit(project_dir)
-
-    sb_path = project_dir / "storyboard.json"
-    if not sb_path.exists():
-        print(f"ERROR: storyboard.json not found in {project_dir}", file=sys.stderr)
+    try:
+        project = load_project(project_dir)
+        brand = load_brand_kit(project_dir)
+        sb_path = project_dir / "storyboard.json"
+        if not sb_path.exists():
+            print(f"ERROR: storyboard.json not found in {project_dir}", file=sys.stderr)
+            return 2
+        sb = load_json(sb_path)
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
         return 2
-    sb = load_json(sb_path)
+
     scenes: list[dict[str, Any]] = sb.get("scenes", [])
     if not scenes:
         print("ERROR: storyboard.json contains no scenes.", file=sys.stderr)
         return 2
 
     cursor = 0.0
+    any_scene_changed = False
     viewer_scenes: list[dict[str, Any]] = []
     for sc in scenes:
+        sid = str(sc.get("scene_id") or "")
+        if not is_valid_scene_id(sid):
+            print(f"ERROR: Invalid scene_id '{sid}'; must match ^S[0-9]{{2,3}}$ (e.g. S01).", file=sys.stderr)
+            return 2
         dur = float(sc.get("duration_sec", 0))
         if dur <= 0:
-            print(f"ERROR: Scene {sc.get('scene_id', '?')} has invalid duration_sec={dur}.", file=sys.stderr)
+            print(f"ERROR: Scene {sid} has invalid duration_sec={dur}.", file=sys.stderr)
             return 2
         sc["start_sec"] = round(cursor, 3)
         cursor += dur
         new_hash = scene_content_hash(sc, project, project_dir)
-        prev_rendered_hash = sc.get("rendered_hash") or sc.get("content_hash")
+        prev_hash = sc.get("content_hash")
+        prev_rendered_hash = sc.get("rendered_hash") or prev_hash
+        if prev_hash and prev_hash != new_hash:
+            any_scene_changed = True
         sc["content_hash"] = new_hash
         # Invalidate render_status if scene spec changed since last render (prevents stale cache skips!)
         if sc.get("render_status") == "rendered" and prev_rendered_hash != new_hash:
             sc["render_status"] = "previewed"
 
-        preview_rel = sc.get("preview_image") or f"build/previews/{sc['scene_id']}.png"
-        preview_abs = project_dir / preview_rel
+        preview_rel = sc.get("preview_image") or f"build/previews/{sid}.png"
+        try:
+            preview_abs = resolve_safe_subpath(project_dir, preview_rel)
+        except ValueError as exc:
+            print(f"ERROR: Scene {sid} has unsafe preview_image path: {exc}", file=sys.stderr)
+            return 2
+        preview_rel = str(preview_abs.relative_to(project_dir))
+
         if args.force_previews or not preview_abs.exists():
             render_fallback_preview_still(sc, project, brand, preview_abs, project_dir)
         sc["preview_image"] = preview_rel
@@ -217,10 +249,17 @@ def main() -> int:
     save_json(sb_path, sb)
 
     project["scenes"] = scenes
-    project["stage"] = "storyboard_approved" if args.approve else "storyboard_ready"
     if args.approve:
+        project["stage"] = "storyboard_approved"
         project["gates"]["storyboard_approved"] = True
         project["gates"]["storyboard_approved_at"] = utc_now()
+    elif project["gates"].get("storyboard_approved") and not any_scene_changed:
+        # Keep existing approved/rendered/mastered/qa_passed stage consistent when rebuilding viewer without edits
+        pass
+    else:
+        project["stage"] = "storyboard_ready"
+        if any_scene_changed:
+            project["gates"]["storyboard_approved"] = False
     save_project(project_dir, project)
 
     # 1. Markdown Storyboard Table

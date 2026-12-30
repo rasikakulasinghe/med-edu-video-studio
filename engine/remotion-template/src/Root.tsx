@@ -57,6 +57,16 @@ export const RemotionRoot: React.FC = () => {
         defaultProps={defaultProps}
         calculateMetadata={({ props }) => computeSceneMetadata(props, 1080, 1920)}
       />
+      <Composition
+        id="MedicalSceneSquare"
+        component={MedicalScene}
+        durationInFrames={180}
+        fps={30}
+        width={1080}
+        height={1080}
+        defaultProps={defaultProps}
+        calculateMetadata={({ props }) => computeSceneMetadata(props, 1080, 1080)}
+      />
     </>
   );
 };

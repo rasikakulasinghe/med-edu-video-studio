@@ -67,8 +67,20 @@ if ($Install) {
     }
 }
 
+$PyCmd = Get-Command python -ErrorAction SilentlyContinue
+if (-not $PyCmd) { $PyCmd = Get-Command python3 -ErrorAction SilentlyContinue }
+if ($PyCmd) {
+    & $PyCmd.Source -c "import PIL" 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host ("  [MISSING] {0,-16}" -f "Pillow (PIL)")
+        $MissingCore = $true
+    } else {
+        Write-Host ("  [OK]      {0,-16} -> installed" -f "Pillow (PIL)")
+    }
+}
+
 if ($MissingCore) {
-    Write-Warning "Install missing core tools: winget install Gyan.FFmpeg OpenJS.NodeJS Python.Python.3.12"
+    Write-Warning "Install missing core tools: winget install Gyan.FFmpeg Python.Python.3.12 && pip install pillow"
     exit 1
 }
 Write-Host "Preflight complete."

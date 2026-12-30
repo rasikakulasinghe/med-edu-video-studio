@@ -13,6 +13,7 @@ from common import (
     load_json,
     save_json,
     slugify,
+    unique_dest_path,
     utc_now,
     validate_project_basic,
 )
@@ -66,10 +67,20 @@ def parse_args() -> argparse.Namespace:
         help="Background music preference (default: none for CapCut editing).",
     )
     parser.add_argument(
+        "--music-file",
+        default="",
+        help="Optional user-supplied background music track path (used when --bg-music custom).",
+    )
+    parser.add_argument(
         "--sfx",
         default="none",
         choices=["none", "visual_only", "subtle_clinical", "custom"],
         help="Event animation & action sound preference.",
+    )
+    parser.add_argument(
+        "--sfx-file",
+        default="",
+        help="Optional user-supplied SFX audio file path (used when --sfx custom).",
     )
     parser.add_argument(
         "--tts",
@@ -145,29 +156,25 @@ def main() -> int:
         print(f"ERROR: Brand kit '{args.brand}' not found. Run brand_kit.py list.", file=sys.stderr)
         return 2
 
-    if args.script_file:
-        src_script = Path(args.script_file).resolve()
-        if not src_script.is_file():
-            print(f"ERROR: Script file not found: {src_script}", file=sys.stderr)
-            return 2
-    else:
-        src_script = None
+    def _check_opt_file(raw: str, label: str) -> Path | None:
+        if not raw:
+            return None
+        p = Path(raw).resolve()
+        if not p.is_file():
+            print(f"ERROR: {label} file not found: {p}", file=sys.stderr)
+            raise SystemExit(2)
+        return p
 
-    if args.audio_file:
-        src_audio = Path(args.audio_file).resolve()
-        if not src_audio.is_file():
-            print(f"ERROR: Audio file not found: {src_audio}", file=sys.stderr)
-            return 2
-    else:
-        src_audio = None
+    src_script = _check_opt_file(args.script_file, "Script")
+    src_audio = _check_opt_file(args.audio_file, "Audio")
+    src_music = _check_opt_file(args.music_file, "Music")
+    src_sfx = _check_opt_file(args.sfx_file, "SFX")
 
     src_refs: list[Path] = []
     for rf in args.reference_file:
-        rp = Path(rf).resolve()
-        if not rp.is_file():
-            print(f"ERROR: Reference file not found: {rp}", file=sys.stderr)
-            return 2
-        src_refs.append(rp)
+        rp = _check_opt_file(rf, "Reference")
+        if rp is not None:
+            src_refs.append(rp)
 
     for sub in (
         "assets/stills",
@@ -195,17 +202,36 @@ def main() -> int:
     source_audio: list[str] = []
     has_audio = False
     if src_audio is not None:
-        dst_audio = project_dir / "assets" / "audio" / src_audio.name
+        dst_audio = unique_dest_path(project_dir / "assets" / "audio", src_audio.name, src_path=src_audio)
         safe_copy(src_audio, dst_audio)
         source_audio.append(str(dst_audio.relative_to(project_dir)))
         has_audio = True
 
+    custom_music_rel: str | None = None
+    bg_music = args.bg_music
+    if src_music is not None:
+        dst_music = unique_dest_path(project_dir / "assets" / "audio", src_music.name, src_path=src_music)
+        safe_copy(src_music, dst_music)
+        custom_music_rel = str(dst_music.relative_to(project_dir))
+        if bg_music == "none":
+            bg_music = "custom"
+
+    custom_sfx_rel: str | None = None
+    event_sfx = args.sfx
+    if src_sfx is not None:
+        dst_sfx = unique_dest_path(project_dir / "assets" / "audio", src_sfx.name, src_path=src_sfx)
+        safe_copy(src_sfx, dst_sfx)
+        custom_sfx_rel = str(dst_sfx.relative_to(project_dir))
+        if event_sfx in {"none", "visual_only"}:
+            event_sfx = "custom"
+
     staged_refs: list[str] = []
     for rp in src_refs:
-        dst_ref = project_dir / "assets" / "references" / rp.name
+        dst_ref = unique_dest_path(project_dir / "assets" / "references", rp.name, src_path=rp)
         safe_copy(rp, dst_ref)
         staged_refs.append(str(dst_ref.relative_to(project_dir)))
 
+    max_chars_map = {"16:9": 42, "1:1": 34, "9:16": 28}
     now = utc_now()
     project = {
         "schema_version": "1.0.0",
@@ -237,8 +263,10 @@ def main() -> int:
         },
         "audio": {
             "sound_mode": args.sound,
-            "background_music": args.bg_music,
-            "event_sfx": args.sfx,
+            "background_music": bg_music,
+            "custom_music_path": custom_music_rel,
+            "event_sfx": event_sfx,
+            "custom_sfx_path": custom_sfx_rel,
             "tts_provider": "user_upload" if has_audio else args.tts,
             "voice_id": "",
             "target_lufs": -14.0,
@@ -248,7 +276,7 @@ def main() -> int:
         "subtitles": {
             "mode": args.subtitles,
             "glossary_lock": True,
-            "max_chars_per_line": 42 if args.aspect == "16:9" else 28,
+            "max_chars_per_line": max_chars_map[args.aspect],
             "max_lines": 2,
         },
         "clinical": {
@@ -302,7 +330,7 @@ def main() -> int:
     print(f"  Title     : {project['title']}")
     print(f"  Mode      : {args.mode}" + (f" ({', '.join(engines_3d)})" if engines_3d else ""))
     print(f"  Format    : {args.aspect} ({width}x{height} @ {args.fps} fps), target {args.duration}s")
-    print(f"  Audio     : {args.sound} | Subtitles: {args.subtitles}")
+    print(f"  Audio     : {args.sound} (music={bg_music}, sfx={event_sfx}) | Subtitles: {args.subtitles}")
     print(f"  Brand Kit : {brand_data['name']} ({args.brand})")
     return 0
 

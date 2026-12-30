@@ -41,12 +41,17 @@ export const MedicalScene: React.FC<MedicalSceneProps> = ({
   const frame = useCurrentFrame();
   const { fps, width, height } = useVideoConfig();
   const isVertical = height > width;
-  const padX = isVertical ? 64 : 84;
-  const padTop = isVertical ? 220 : 72;
-  const padBottom = isVertical ? 280 : 84;
+  const isSquare = Math.abs(width - height) <= 4;
+  // Scale typography and safe margins proportionally across 720p, 1080p, and 4K
+  const s = Math.min(width, height) / 1080;
+  const px = (val: number) => Math.round(val * s);
+
+  const padX = px(isVertical ? 64 : isSquare ? 68 : 84);
+  const padTop = px(isVertical ? 220 : isSquare ? 68 : 72);
+  const padBottom = px(isVertical ? 280 : isSquare ? 72 : 84);
 
   const headerEnter = spring({ frame, fps, config: { damping: 18, stiffness: 120 } });
-  const headerY = interpolate(headerEnter, [0, 1], [28, 0]);
+  const headerY = interpolate(headerEnter, [0, 1], [px(28), 0]);
 
   return (
     <AbsoluteFill
@@ -63,44 +68,56 @@ export const MedicalScene: React.FC<MedicalSceneProps> = ({
       <div
         style={{
           backgroundColor: surfaceColor,
-          borderRadius: 24,
+          borderRadius: px(24),
           border: `1px solid ${gridColor}`,
-          borderTop: `8px solid ${accentColor}`,
-          padding: isVertical ? 36 : 48,
+          borderTop: `${Math.max(4, px(8))}px solid ${accentColor}`,
+          padding: px(isVertical || isSquare ? 36 : 48),
           transform: `translateY(${headerY}px)`,
           opacity: headerEnter,
-          boxShadow: "0 24px 60px rgba(0,0,0,0.22)",
+          boxShadow: `0 ${px(24)}px ${px(60)}px rgba(0,0,0,0.22)`,
           flex: 1,
           overflow: "hidden",
           display: "flex",
           flexDirection: "column",
-          gap: 24,
+          gap: px(20),
         }}
       >
-        <div style={{ fontSize: 22, fontWeight: 700, letterSpacing: 1.6, color: accentColor, textTransform: "uppercase" }}>
+        <div
+          style={{
+            fontSize: px(22),
+            fontWeight: 700,
+            letterSpacing: 1.6 * s,
+            color: accentColor,
+            textTransform: "uppercase",
+          }}
+        >
           {sceneId ? `${chapter} · ${sceneId}` : chapter}
         </div>
-        <div style={{ fontSize: isVertical ? 48 : 54, fontWeight: 700, lineHeight: 1.15 }}>{title}</div>
+        <div style={{ fontSize: px(isVertical || isSquare ? 46 : 54), fontWeight: 700, lineHeight: 1.15 }}>
+          {title}
+        </div>
         {onScreenText ? (
-          <div style={{ fontSize: isVertical ? 30 : 32, lineHeight: 1.45, opacity: 0.9 }}>{onScreenText}</div>
+          <div style={{ fontSize: px(isVertical || isSquare ? 28 : 32), lineHeight: 1.45, opacity: 0.9 }}>
+            {onScreenText}
+          </div>
         ) : null}
 
-        <div style={{ display: "flex", flexDirection: "column", gap: 16, marginTop: 12 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: px(14), marginTop: px(10) }}>
           {callouts.slice(0, 6).map((item, idx) => {
             const delay = Math.round(fps * (0.45 + idx * 0.4));
             const prog = spring({ frame: Math.max(0, frame - delay), fps, config: { damping: 16 } });
-            const tx = interpolate(prog, [0, 1], [-32, 0]);
+            const tx = interpolate(prog, [0, 1], [-px(32), 0]);
             return (
               <div
                 key={idx}
                 style={{
                   opacity: prog,
                   transform: `translateX(${tx}px)`,
-                  borderLeft: `6px solid ${idx % 2 === 0 ? accentColor : secondaryAccent}`,
+                  borderLeft: `${Math.max(3, px(6))}px solid ${idx % 2 === 0 ? accentColor : secondaryAccent}`,
                   backgroundColor: surfaceAltColor,
-                  borderRadius: 12,
-                  padding: "16px 24px",
-                  fontSize: isVertical ? 28 : 30,
+                  borderRadius: px(12),
+                  padding: `${px(14)}px ${px(22)}px`,
+                  fontSize: px(isVertical || isSquare ? 26 : 30),
                   fontWeight: 600,
                 }}
               >
@@ -113,11 +130,11 @@ export const MedicalScene: React.FC<MedicalSceneProps> = ({
         <div
           style={{
             marginTop: "auto",
-            paddingTop: 20,
+            paddingTop: px(18),
             borderTop: `1px solid ${gridColor}`,
             display: "flex",
             justifyContent: "space-between",
-            fontSize: 22,
+            fontSize: px(22),
             opacity: 0.82,
           }}
         >

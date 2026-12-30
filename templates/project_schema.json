@@ -86,11 +86,13 @@
           "enum": ["none", "ambient_bed", "custom"],
           "default": "none"
         },
+        "custom_music_path": { "type": ["string", "null"] },
         "event_sfx": {
           "type": "string",
           "enum": ["none", "visual_only", "subtle_clinical", "custom"],
           "default": "none"
         },
+        "custom_sfx_path": { "type": ["string", "null"] },
         "tts_provider": {
           "type": "string",
           "enum": ["none", "user_upload", "kokoro", "gemini", "elevenlabs"]
@@ -165,6 +167,44 @@
           "asset_source": { "type": "string" },
           "callouts": { "type": "array", "items": { "type": "string" } },
           "citation_tag": { "type": ["string", "null"] },
+          "fade_edges": { "type": "boolean", "default": false },
+          "motion": {
+            "type": ["string", "null"],
+            "enum": ["orbit", "static", "pulse", "turntable", null]
+          },
+          "camera": {
+            "type": ["object", "null"],
+            "properties": {
+              "view": {
+                "type": "string",
+                "enum": ["anterior", "posterior", "left_lateral", "right_lateral", "superior", "inferior", "oblique"]
+              },
+              "distance": { "type": "number", "minimum": 0.5, "maximum": 25.0 },
+              "elevation": { "type": "number" },
+              "orbit_deg": { "type": "number" },
+              "target": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }
+            }
+          },
+          "cutaway": {
+            "type": ["object", "null"],
+            "properties": {
+              "enabled": { "type": "boolean", "default": false },
+              "axis": { "type": "string", "enum": ["x", "y", "z"], "default": "x" },
+              "start": { "type": "number", "default": 1.6 },
+              "end": { "type": "number", "default": 0.0 },
+              "target_meshes": { "type": "array", "items": { "type": "string" } }
+            }
+          },
+          "model_rotation": {
+            "type": ["array", "null"],
+            "items": { "type": "number" },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "preserve_scale": { "type": "boolean", "default": false },
+          "scale_factor": { "type": ["number", "null"] },
+          "scale_bar": { "type": ["string", "null"] },
+          "custom_scene_script": { "type": ["string", "null"] },
           "preview_image": { "type": ["string", "null"] },
           "content_hash": { "type": ["string", "null"] },
           "rendered_hash": { "type": ["string", "null"] },

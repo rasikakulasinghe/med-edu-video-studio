@@ -31,10 +31,12 @@ from common import (
     USER_BRANDS_DIR,
     contrast_ratio,
     detect_hardware,
+    find_browser_binary,
     lint_storyboard_pedagogy,
     load_brand_kit,
     load_json,
     load_project,
+    resolve_safe_subpath,
     save_json,
     save_project,
     scene_content_hash,
@@ -249,7 +251,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     npm_bin = which_any("npm.cmd", "npm")
     npx_bin = which_any("npx.cmd", "npx")
     git_bin = which_any("git", "git.exe")
-    chrome_bin = which_any("google-chrome", "chromium", "chromium-browser", "chrome", "msedge")
+    chrome_bin = find_browser_binary()
     blender_bin = which_any("blender", "blender.exe")
 
     ffmpeg_caps = {"libx264": False, "aac": False, "ass_filter": False, "version": None}
@@ -409,6 +411,25 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             lines.append(f"  {h}")
     lines.append("")
     lines.append(f"Doctor Result: {status}" + (f" (missing required: {', '.join(missing_core)})" if missing_core else ""))
+
+    if getattr(args, "compact", False) and args.json:
+        compact_payload = {
+            "operation": "doctor",
+            "status": status,
+            "version": version,
+            "missing_core": missing_core,
+            "engines": {
+                "remotion": remotion_ready,
+                "threejs": three_ready and pw_ready,
+                "blender": bool(blender_bin),
+            },
+            "has_gpu": hw["has_gpu"],
+            "disk_free_gb": free_gb,
+            "api_keys": set_keys,
+            "warnings": warnings,
+        }
+        print(json.dumps(compact_payload, separators=(",", ":"), ensure_ascii=False))
+        return 1 if missing_core else 0
 
     _emit(payload, args.json, lines)
     return 1 if missing_core else 0
@@ -586,7 +607,19 @@ def cmd_update(args: argparse.Namespace) -> int:
             return 1
         stashed = True
 
-    pull = git("pull", "--ff-only", "origin", str(info.get("branch") or "main"), timeout=60)
+    branch_name = str(info.get("branch") or "")
+    if not branch_name or branch_name in {"HEAD", "unknown"}:
+        if stashed:
+            git("stash", "pop")
+        payload = {"operation": "update", "status": "detached_head", "local_version": local_ver}
+        _emit(
+            payload,
+            args.json,
+            ["BLOCKED: Skill repo is in detached HEAD state. Checkout 'main' first (git checkout main) before running --update."],
+        )
+        return 2
+
+    pull = git("pull", "--ff-only", "origin", branch_name, timeout=60)
     if not pull or pull.returncode != 0:
         err = (pull.stderr.strip() if pull else "git pull timed out") or "git pull --ff-only failed"
         if stashed:
@@ -749,9 +782,15 @@ def _inspect_project_state(project_dir: Path) -> dict[str, Any]:
         sid = sc.get("scene_id", "?")
         cur_hash = scene_content_hash(sc, project, project_dir)
         chunk_rel = sc.get("chunk_path") or f"build/chunks/{sid}.mp4"
-        chunk_exists = (project_dir / chunk_rel).exists()
+        try:
+            chunk_exists = resolve_safe_subpath(project_dir, chunk_rel).exists()
+        except ValueError:
+            chunk_exists = False
         prev_rel = sc.get("preview_image") or f"build/previews/{sid}.png"
-        prev_exists = (project_dir / prev_rel).exists()
+        try:
+            prev_exists = resolve_safe_subpath(project_dir, prev_rel).exists()
+        except ValueError:
+            prev_exists = False
         raw_status = sc.get("render_status", "pending")
 
         if raw_status == "failed":
@@ -843,7 +882,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     project_dir = Path(args.status).resolve()
     try:
         st = _inspect_project_state(project_dir)
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, ValueError) as exc:
         _emit({"operation": "status", "error": str(exc)}, args.json, [f"ERROR: {exc}"])
         return 2
 
@@ -851,6 +890,24 @@ def cmd_status(args: argparse.Namespace) -> int:
     c = st["scene_counts"]
     art = st["artifacts"]
     dirty_ids = [s["scene_id"] for s in st["scenes"] if s["state"] in {"stale", "pending", "failed"}]
+    if getattr(args, "compact", False) and args.json:
+        compact = {
+            "operation": "status",
+            "title": st["title"],
+            "stage": st["stage"],
+            "mode": st["mode"],
+            "aspect_ratio": st["aspect_ratio"],
+            "resolution": st["resolution"],
+            "gates": st["gates"],
+            "scene_total": st["scene_total"],
+            "scene_counts": c,
+            "dirty_scenes": dirty_ids,
+            "final_mp4": art["final_mp4"],
+            "next_step": st["next_step"],
+        }
+        print(json.dumps(compact, separators=(",", ":"), ensure_ascii=False))
+        return 0
+
     mode_str = st["mode"] + (f" ({', '.join(st['engines_3d'])})" if st["engines_3d"] else "")
     lines = [
         f"=== Project Status: {st['title']} ===",
@@ -878,7 +935,7 @@ def cmd_resume(args: argparse.Namespace) -> int:
     project_dir = Path(args.resume).resolve()
     try:
         st = _inspect_project_state(project_dir)
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, ValueError) as exc:
         _emit({"operation": "resume", "error": str(exc)}, args.json, [f"ERROR: {exc}"])
         return 2
 
@@ -912,6 +969,42 @@ def cmd_resume(args: argparse.Namespace) -> int:
     art = st["artifacts"]
     sub_mode = st["subtitles_mode"]
 
+    if st["sound_mode"] != "silent" and not art["voice_wav"]:
+        _emit(
+            {
+                "operation": "resume",
+                "status": "missing_audio",
+                "project_dir": str(project_dir),
+                "next_step": f"Run audio_pipeline.py {project_dir} --audio <file> or --tts <kokoro|gemini|elevenlabs> first.",
+            },
+            args.json,
+            [
+                f"BLOCKED: sound_mode is '{st['sound_mode']}' but build/voice.wav is missing.",
+                f"Run audio_pipeline.py {project_dir} --audio <file> or --tts <kokoro|gemini|elevenlabs> first.",
+            ],
+        )
+        return 2
+
+    # Detect narration/subtitle/glossary edits even when video chunks are fresh
+    sb_path = project_dir / "storyboard.json"
+    gloss_path = project_dir / "glossary.json"
+    final_mp4 = project_dir / "output" / "final.mp4"
+    srt_path = project_dir / "output" / "subtitles.srt"
+    ass_path = project_dir / "build" / "captions_burned.ass"
+    voice_path = project_dir / "build" / "voice.wav"
+
+    def _mtime(p: Path) -> float:
+        return p.stat().st_mtime if p.exists() else 0.0
+
+    src_text_mtime = max(_mtime(sb_path), _mtime(gloss_path))
+    subs_mtime = min(
+        [t for t in (_mtime(srt_path) if sub_mode in {"soft_srt_vtt", "both"} else 0.0,
+                     _mtime(ass_path) if sub_mode in {"burned_in", "both"} else 0.0) if t > 0]
+        or [0.0]
+    )
+    subs_stale = sub_mode != "off" and (subs_mtime == 0.0 or src_text_mtime > subs_mtime)
+    master_stale = (not final_mp4.exists()) or max(src_text_mtime, _mtime(voice_path)) > _mtime(final_mp4)
+
     steps: list[tuple[str, list[str]]] = []
     need_render = c["rendered_fresh"] < st["scene_total"]
     if need_render:
@@ -921,11 +1014,11 @@ def cmd_resume(args: argparse.Namespace) -> int:
     if sub_mode != "off":
         missing_soft = sub_mode in {"soft_srt_vtt", "both"} and not (art["subtitles_srt"] and art["subtitles_vtt"])
         missing_ass = sub_mode in {"burned_in", "both"} and not art["captions_burned_ass"]
-        if need_render or missing_soft or missing_ass:
+        if need_render or missing_soft or missing_ass or subs_stale:
             need_subs = True
             steps.append(("subtitles", [sys.executable, str(scripts_dir / "subtitle_engine.py"), str(project_dir)]))
 
-    if need_render or need_subs or not art["final_mp4"]:
+    if need_render or need_subs or master_stale:
         steps.append(("master", [sys.executable, str(scripts_dir / "audio_master.py"), str(project_dir)]))
 
     steps.append(("qa", [sys.executable, str(scripts_dir / "deliver_qa.py"), str(project_dir)]))
@@ -986,7 +1079,7 @@ def cmd_clean(args: argparse.Namespace) -> int:
             for item in sorted(d.rglob("*")):
                 if item.is_file():
                     targets.append(item)
-    for fname in ("concat.txt", "captions_burned.ass", "contact_sheet_final.jpg"):
+    for fname in ("concat_list.txt", "concat.txt", "captions_burned.ass", "contact_sheet_final.jpg"):
         f = build_dir / fname
         if f.is_file():
             targets.append(f)
@@ -1172,6 +1265,8 @@ def cmd_test(args: argparse.Namespace) -> int:
     cmd = [sys.executable, str(smoke)]
     if args.live_engines:
         cmd.append("--require-live-engines")
+    if getattr(args, "quiet", False):
+        cmd.append("--quiet")
     env = dict(os.environ)
     if args.offline:
         env["MED_EDU_OFFLINE"] = "1"
@@ -1279,6 +1374,16 @@ def cmd_glossaries(args: argparse.Namespace) -> int:
             f"Resolved '{resolved['specialty']}': {', '.join(resolved['glossary_files'])} "
             f"({resolved['total_unique_terms']} unique terms)"
         )
+    if getattr(args, "compact", False) and args.json:
+        compact_g: dict[str, Any] = {
+            "operation": "glossaries",
+            "glossaries": {g["id"]: g["term_count"] for g in files},
+        }
+        if resolved is not None:
+            compact_g["resolved"] = resolved
+        print(json.dumps(compact_g, separators=(",", ":"), ensure_ascii=False))
+        return 0
+
     _emit(payload, args.json, lines)
     return 0
 
@@ -1321,14 +1426,14 @@ def build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
-            "  python3 scripts/skill_ops.py --doctor\n"
+            "  python3 scripts/skill_ops.py --doctor --compact --json\n"
             "  python3 scripts/skill_ops.py --update --dry-run\n"
             "  python3 scripts/skill_ops.py --install\n"
-            "  python3 scripts/skill_ops.py --status ./my-cardiology-video --json\n"
+            "  python3 scripts/skill_ops.py --status ./my-cardiology-video --compact --json\n"
             "  python3 scripts/skill_ops.py --resume ./my-cardiology-video --offline\n"
             "  python3 scripts/skill_ops.py --clean ./my-cardiology-video --dry-run\n"
             "  python3 scripts/skill_ops.py --qa ./my-cardiology-video\n"
-            "  python3 scripts/skill_ops.py --test\n"
+            "  python3 scripts/skill_ops.py --test --quiet\n"
             "  python3 scripts/skill_ops.py --brands | --glossaries | --presets\n"
         ),
     )
@@ -1349,6 +1454,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     # Composable modifiers
     parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON output.")
+    parser.add_argument("--compact", action="store_true", help="Emit minimal token-efficient JSON payload (--doctor, --status, --glossaries).")
+    parser.add_argument("--quiet", action="store_true", help="Emit concise pass/fail summary lines during --test.")
     parser.add_argument("--dry-run", action="store_true", help="Preview actions without modifying files (--update, --install, --resume, --clean).")
     parser.add_argument("--offline", action="store_true", help="Strictly disable network calls and cloud API providers.")
     parser.add_argument("--force", action="store_true", help="Auto-stash local changes during --update when working tree is dirty.")

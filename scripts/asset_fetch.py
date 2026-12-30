@@ -18,8 +18,28 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from common import is_offline_mode, unique_dest_path
+
 USER_AGENT = "med-edu-video-studio/1.0 (Postgraduate Medical Education Skill)"
 _RASTER_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".tif", ".tiff"}
+_MESH_COMPANION_EXTS = {".bin", ".mtl", ".png", ".jpg", ".jpeg", ".webp", ".ktx2"}
+
+
+def _max_download_bytes() -> int:
+    raw = os.environ.get("MED_EDU_MAX_DOWNLOAD_MB", "500").strip()
+    try:
+        mb = max(1, int(raw))
+    except ValueError:
+        mb = 500
+    return mb * 1024 * 1024
+
+
+def validate_https_url(url: str) -> str:
+    """Strictly allow HTTPS URLs to prevent file://, ftp://, or local SSRF schemes."""
+    parsed = urllib.parse.urlparse(url.strip())
+    if parsed.scheme.lower() != "https" or not parsed.netloc:
+        raise ValueError(f"Blocked non-HTTPS URL scheme: '{url}'")
+    return url.strip()
 
 
 def strip_html(raw: str) -> str:
@@ -27,15 +47,18 @@ def strip_html(raw: str) -> str:
 
 
 def http_get_json(url: str, headers: dict[str, str] | None = None) -> Any:
+    validate_https_url(url)
     req_headers = {"User-Agent": USER_AGENT}
     if headers:
         req_headers.update(headers)
     req = urllib.request.Request(url, headers=req_headers)
     with urllib.request.urlopen(req, timeout=30) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+        validate_https_url(resp.geturl())
+        return json.loads(resp.read(20 * 1024 * 1024).decode("utf-8"))
 
 
 def http_post_json(url: str, payload: dict[str, Any], headers: dict[str, str] | None = None) -> Any:
+    validate_https_url(url)
     req_headers = {"User-Agent": USER_AGENT, "Content-Type": "application/json"}
     if headers:
         req_headers.update(headers)
@@ -46,11 +69,14 @@ def http_post_json(url: str, payload: dict[str, Any], headers: dict[str, str] | 
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=60) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+        validate_https_url(resp.geturl())
+        return json.loads(resp.read(20 * 1024 * 1024).decode("utf-8"))
 
 
 def download_url(url: str, out_path: Path, headers: dict[str, str] | None = None) -> None:
-    """Stream remote asset to disk atomically to avoid OOM on large B-roll videos."""
+    """Stream HTTPS asset to disk atomically with scheme check and byte cap."""
+    validate_https_url(url)
+    max_bytes = _max_download_bytes()
     req_headers = {"User-Agent": USER_AGENT}
     if headers:
         req_headers.update(headers)
@@ -58,8 +84,18 @@ def download_url(url: str, out_path: Path, headers: dict[str, str] | None = None
     tmp_path = out_path.parent / f".{out_path.name}.{os.getpid()}.tmp"
     req = urllib.request.Request(url, headers=req_headers)
     try:
-        with urllib.request.urlopen(req, timeout=120) as resp, tmp_path.open("wb") as fh:
-            shutil.copyfileobj(resp, fh, length=1024 * 256)
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            validate_https_url(resp.geturl())
+            written = 0
+            with tmp_path.open("wb") as fh:
+                while True:
+                    chunk = resp.read(256 * 1024)
+                    if not chunk:
+                        break
+                    written += len(chunk)
+                    if written > max_bytes:
+                        raise RuntimeError(f"Download exceeded safety cap of {max_bytes // (1024 * 1024)} MB.")
+                    fh.write(chunk)
         tmp_path.replace(out_path)
     except Exception:
         tmp_path.unlink(missing_ok=True)
@@ -77,8 +113,75 @@ def append_license_log(project_dir: Path, scene_id: str, asset_rel: str, provide
         )
     safe_attr = strip_html(attribution).replace("|", "/")[:180]
     safe_lic = strip_html(license_str).replace("|", "/")[:80]
+    row = f"| `{scene_id}` | `{asset_rel}` | {provider} | {safe_lic} | {safe_attr} |"
+    existing = log_path.read_text(encoding="utf-8")
+    if row in existing:
+        return
     with log_path.open("a", encoding="utf-8") as fh:
-        fh.write(f"| `{scene_id}` | `{asset_rel}` | {provider} | {safe_lic} | {safe_attr} |\n")
+        fh.write(row + "\n")
+
+
+def stage_local_asset(project_dir: Path, src: Path, kind: str) -> tuple[Path, list[str]]:
+    """Stage a local asset without silent overwrites; copies companion .bin/.mtl/textures for .gltf/.obj."""
+    target_dir = project_dir / "assets" / kind
+    target_dir.mkdir(parents=True, exist_ok=True)
+    companions_copied: list[str] = []
+
+    if kind == "meshes" and src.suffix.lower() in {".gltf", ".obj"}:
+        bundle_dir = target_dir / src.stem
+        bundle_dir.mkdir(parents=True, exist_ok=True)
+        dst = unique_dest_path(bundle_dir, src.name, src_path=src)
+        if src.resolve() != dst.resolve():
+            shutil.copy2(src, dst)
+
+        # Stage referenced/companion files for .gltf (buffers/images) or .obj (.mtl + textures)
+        referenced: set[str] = set()
+        if src.suffix.lower() == ".gltf":
+            try:
+                gdata = json.loads(src.read_text(encoding="utf-8"))
+                for group in ("buffers", "images"):
+                    for entry in gdata.get(group, []) or []:
+                        uri = entry.get("uri", "")
+                        if uri and not uri.startswith("data:") and "://" not in uri:
+                            referenced.add(uri)
+            except Exception:
+                pass
+        elif src.suffix.lower() == ".obj":
+            try:
+                for line in src.read_text(encoding="utf-8", errors="ignore").splitlines():
+                    if line.strip().lower().startswith("mtllib "):
+                        mtl_name = line.strip().split(None, 1)[1].strip()
+                        referenced.add(mtl_name)
+                        mtl_src = (src.parent / mtl_name).resolve()
+                        if mtl_src.is_file():
+                            for mline in mtl_src.read_text(encoding="utf-8", errors="ignore").splitlines():
+                                parts = mline.strip().split(None, 1)
+                                if len(parts) == 2 and parts[0].lower().startswith("map_"):
+                                    referenced.add(parts[1].strip())
+            except Exception:
+                pass
+
+        for rel_ref in sorted(referenced):
+            ref_clean = Path(rel_ref)
+            if ref_clean.is_absolute() or ".." in ref_clean.parts:
+                continue
+            c_src = (src.parent / ref_clean).resolve()
+            try:
+                c_src.relative_to(src.parent.resolve())
+            except ValueError:
+                continue
+            if c_src.is_file() and c_src.suffix.lower() in _MESH_COMPANION_EXTS:
+                c_dst = bundle_dir / ref_clean
+                c_dst.parent.mkdir(parents=True, exist_ok=True)
+                if c_src != c_dst.resolve():
+                    shutil.copy2(c_src, c_dst)
+                companions_copied.append(str(c_dst.relative_to(project_dir)))
+        return dst, companions_copied
+
+    dst = unique_dest_path(target_dir, src.name, src_path=src)
+    if src.resolve() != dst.resolve():
+        shutil.copy2(src, dst)
+    return dst, companions_copied
 
 
 def search_openi(query: str, limit: int) -> list[dict[str, str]]:
@@ -221,13 +324,17 @@ def generate_runway_clip(
     if not api_key:
         raise RuntimeError("RUNWAY_API_KEY is not set in environment.")
     headers = {"Authorization": f"Bearer {api_key}", "X-Runway-Version": "2024-11-06"}
-    ratio = "720:1280" if aspect == "9:16" else "1280:720"
+    ratio = "720:1280" if aspect == "9:16" else ("960:960" if aspect == "1:1" else "1280:720")
     dur = 10 if duration >= 8 else 5
 
     if image_file:
         img_path = Path(image_file).resolve()
         if not img_path.is_file():
             raise FileNotFoundError(f"Reference image not found: {img_path}")
+        print(
+            "WARNING (PHI Check): Uploading local image to external Runway API — confirm all patient PHI/DICOM headers are removed.",
+            file=sys.stderr,
+        )
         mime = "image/jpeg" if img_path.suffix.lower() in {".jpg", ".jpeg"} else "image/png"
         data_uri = f"data:{mime};base64,{base64.b64encode(img_path.read_bytes()).decode('ascii')}"
         endpoint = "https://api.dev.runwayml.com/v1/image_to_video"
@@ -250,12 +357,12 @@ def generate_runway_clip(
     created = http_post_json(endpoint, payload, headers=headers)
     task_id = created.get("id")
     if not task_id:
-        raise RuntimeError(f"Runway task creation failed: {created}")
+        raise RuntimeError("Runway task creation failed (no task ID returned).")
 
     deadline = time.time() + timeout_sec
     video_url = ""
     while time.time() < deadline:
-        status_data = http_get_json(f"https://api.dev.runwayml.com/v1/tasks/{task_id}", headers=headers)
+        status_data = http_get_json(f"https://api.dev.runwayml.com/v1/tasks/{urllib.parse.quote(str(task_id), safe='')}", headers=headers)
         st = str(status_data.get("status", "")).upper()
         if st == "SUCCEEDED":
             outputs = status_data.get("output")
@@ -264,10 +371,10 @@ def generate_runway_clip(
             elif isinstance(outputs, str) and outputs.strip():
                 video_url = outputs.strip()
             else:
-                raise RuntimeError(f"Runway task {task_id} succeeded with empty output: {status_data}")
+                raise RuntimeError(f"Runway task {task_id} succeeded with empty output.")
             break
         if st in {"FAILED", "CANCELLED"}:
-            raise RuntimeError(f"Runway generation {st}: {status_data.get('failure', status_data)}")
+            raise RuntimeError(f"Runway generation {st}: {status_data.get('failure', 'unknown error')}")
         time.sleep(5)
 
     if not video_url:
@@ -291,7 +398,7 @@ def generate_kling_clip(
     api_key = os.environ.get("KLING_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError("KLING_API_KEY is not set in environment.")
-    base_url = os.environ.get("KLING_API_BASE", "https://api.klingai.com").rstrip("/")
+    base_url = validate_https_url(os.environ.get("KLING_API_BASE", "https://api.klingai.com").rstrip("/"))
     headers = {"Authorization": f"Bearer {api_key}"}
     dur_str = "10" if duration >= 8 else "5"
     payload = {
@@ -304,12 +411,12 @@ def generate_kling_clip(
     created = http_post_json(f"{base_url}/v1/videos/text2video", payload, headers=headers)
     task_id = created.get("data", {}).get("task_id") or created.get("task_id")
     if not task_id:
-        raise RuntimeError(f"Kling task creation failed: {created}")
+        raise RuntimeError("Kling task creation failed (no task ID returned).")
 
     deadline = time.time() + timeout_sec
     video_url = ""
     while time.time() < deadline:
-        status_data = http_get_json(f"{base_url}/v1/videos/text2video/{task_id}", headers=headers)
+        status_data = http_get_json(f"{base_url}/v1/videos/text2video/{urllib.parse.quote(str(task_id), safe='')}", headers=headers)
         data = status_data.get("data", status_data)
         st = str(data.get("task_status", "")).lower()
         if st == "succeed":
@@ -317,10 +424,10 @@ def generate_kling_clip(
             if videos:
                 video_url = videos[0].get("url", "")
             if not video_url:
-                raise RuntimeError(f"Kling task {task_id} succeeded without video URL: {data}")
+                raise RuntimeError(f"Kling task {task_id} succeeded without video URL.")
             break
         if st == "failed":
-            raise RuntimeError(f"Kling generation failed: {data.get('task_status_msg', data)}")
+            raise RuntimeError(f"Kling generation failed: {data.get('task_status_msg', 'unknown error')}")
         time.sleep(5)
 
     if not video_url:
@@ -348,7 +455,7 @@ def main() -> int:
     parser.add_argument("--license", default="User-owned / Institutional", help="License label for registered files.")
     parser.add_argument("--attribution", default="User provided", help="Attribution text.")
     parser.add_argument("--duration", type=int, default=5, help="Clip duration in seconds (Runway/Kling: 5 or 10).")
-    parser.add_argument("--aspect", default="16:9", choices=["16:9", "9:16"], help="Aspect ratio for AI video generation.")
+    parser.add_argument("--aspect", default="16:9", choices=["16:9", "9:16", "1:1"], help="Aspect ratio for AI video generation.")
     parser.add_argument("--limit", type=int, default=5)
     parser.add_argument("--download-index", type=int, default=-1, help="0-based search result index to download.")
     args = parser.parse_args()
@@ -363,13 +470,10 @@ def main() -> int:
         if not src.is_file():
             print(f"ERROR: Local asset file not found: {src}", file=sys.stderr)
             return 2
-        dst = project_dir / "assets" / args.kind / src.name
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        if src != dst.resolve():
-            shutil.copy2(src, dst)
+        dst, companions = stage_local_asset(project_dir, src, args.kind)
         rel = str(dst.relative_to(project_dir))
         append_license_log(project_dir, args.scene, rel, "user_upload", args.license, args.attribution)
-        print(f"Registered asset: {rel}")
+        print(f"Registered asset: {rel}" + (f" (+{len(companions)} companion file(s))" if companions else ""))
         return 0
 
     if args.source == "nih3d":
@@ -380,7 +484,7 @@ def main() -> int:
         print(f"Stage via: asset_fetch.py {project_dir} --source register --kind meshes --file <model.glb>")
         return 0
 
-    if os.environ.get("MED_EDU_OFFLINE", "").strip().lower() in {"1", "true", "yes"}:
+    if is_offline_mode():
         print(
             f"ERROR: Remote asset source '{args.source}' is disabled in offline mode (MED_EDU_OFFLINE=1). "
             "Use --source register for local files.",
@@ -443,7 +547,7 @@ def main() -> int:
             rel = str(out_path.relative_to(project_dir))
             append_license_log(project_dir, args.scene, rel, args.source, chosen["license"], chosen["attribution"])
             print(f"Downloaded asset -> {rel}")
-    except (RuntimeError, urllib.error.URLError, TimeoutError, FileNotFoundError, OSError) as exc:
+    except (RuntimeError, ValueError, urllib.error.URLError, TimeoutError, FileNotFoundError, OSError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 

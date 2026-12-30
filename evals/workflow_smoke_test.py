@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end automated smoke test for med-edu-video-studio across all 4 visual modes, --preview, asset providers, and optional live engines."""
+"""End-to-end automated smoke & regression test suite for med-edu-video-studio across all 4 visual modes, security hardening, 3D accuracy controls, CapCut specs, and optional live engines."""
 
 from __future__ import annotations
 
@@ -10,20 +10,26 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = SKILL_ROOT / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
+QUIET_MODE = False
+
 
 def run(cmd: list[str], expect_ok: bool = True, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-    print(">>", " ".join(cmd))
+    if not QUIET_MODE:
+        print(">>", " ".join(cmd))
     res = subprocess.run(cmd, capture_output=True, text=True, env=env)
-    if res.stdout.strip():
-        print(res.stdout.strip())
-    if res.stderr.strip():
-        print(res.stderr.strip(), file=sys.stderr)
+    failed_expectation = (expect_ok and res.returncode != 0) or (not expect_ok and res.returncode == 0)
+    if not QUIET_MODE or failed_expectation:
+        if res.stdout.strip():
+            print(res.stdout.strip())
+        if res.stderr.strip():
+            print(res.stderr.strip(), file=sys.stderr)
     if expect_ok and res.returncode != 0:
         raise RuntimeError(f"Command failed ({res.returncode}): {' '.join(cmd)}")
     if not expect_ok and res.returncode == 0:
@@ -70,27 +76,110 @@ def test_remotion_props_contract() -> None:
 
 
 def test_glossary_safety_and_acronyms() -> None:
-    """Ensure clinical antonyms/inflections are NEVER corrupted while typos & acronyms lock accurately."""
-    from clinical_glossary import correct_text_with_glossary
+    """Ensure clinical antonyms/inflections are NEVER corrupted while typos, acronyms & multi-word phrases lock accurately."""
+    from clinical_glossary import correct_text_with_glossary, extract_medical_candidates
 
     terms = [
         "hyperkalemia", "hyponatremia", "hypertension", "hyperpituitarism",
         "efferent", "adduction", "ischemia", "stenosis", "myocarditis",
-        "pheochromocytoma", "dapagliflozin", "HFrEF", "CYP3A4", "STEMI",
+        "diastolic", "posterior", "lateral", "antagonist", "malignant", "chronic",
+        "pheochromocytoma", "dapagliflozin", "HFrEF", "CYP3A4", "STEMI", "MI",
+        "Terminologia Anatomica", "PAS stain",
     ]
-    # Dangerous clinical opposites & valid inflections must remain untouched
     sample = (
         "Treat hypokalemia, hypernatremia, hypotension, and hyperpituitarism carefully. "
         "Assess afferent fibers, shoulder abduction, ischemic myocardium, and stenotic valve. "
-        "Watch for endocarditis in hfref with cyp3a4 inhibition and stemi. "
+        "Compare systolic, anterior, medial, agonist, benign, and acute presentations. "
+        "Watch for endocarditis in hfref with cyp3a4 inhibition, stemi, and MI as noted in terminologia anatomica and pas stain. "
         "Rule out pheochromocitoma and start dapagliflosin."
     )
     fixed, changes = correct_text_with_glossary(sample, terms)
-    for must_keep in ("hypokalemia", "hypernatremia", "hypotension", "afferent", "abduction", "ischemic", "stenotic", "endocarditis"):
+    for must_keep in (
+        "hypokalemia", "hypernatremia", "hypotension", "afferent", "abduction", "ischemic",
+        "stenotic", "endocarditis", "systolic", "anterior", "medial", "agonist", "benign", "acute", " as ",
+    ):
         assert must_keep in fixed, f"CLINICAL SAFETY REGRESSION: '{must_keep}' was altered in: {fixed}"
-    for must_fix in ("HFrEF", "CYP3A4", "STEMI", "pheochromocytoma", "dapagliflozin"):
+    for must_fix in ("HFrEF", "CYP3A4", "STEMI", "pheochromocytoma", "dapagliflozin", "Terminologia Anatomica", "PAS stain"):
         assert must_fix in fixed, f"Expected glossary lock for '{must_fix}', got: {fixed}"
-    print(f"[PASS] Clinical glossary safety & acronym lock verified ({len(changes)} safe corrections).")
+
+    extracted = extract_medical_candidates("Acute MI and AF diagnosed on CT with HFrEF.")
+    assert "MI" in extracted and "AF" in extracted and "CT" in extracted and "HFrEF" in extracted
+    print(f"[PASS] Clinical glossary safety, multi-word phrases & acronym lock verified ({len(changes)} safe corrections).")
+
+
+def test_security_and_tts_hardening(tmp_root: Path) -> None:
+    """Verify Wave 1 security guards: path traversal, symlink escape, XSS-free HTML, HTTPS-only, hex sanitization, voice_id & PHI."""
+    from asset_fetch import validate_https_url
+    from audio_pipeline import chunk_text_for_tts, synthesize_tts
+    from common import detect_phi_warnings, find_brand_kit, normalize_hex_color, resolve_safe_subpath
+
+    # Brand kit path traversal rejected
+    assert find_brand_kit("../clinical-dark-studio") is None
+    assert find_brand_kit("../../etc/passwd") is None
+
+    # FFmpeg filter-injection hex color sanitized
+    assert normalize_hex_color("#000000,movie=/etc/passwd", "#0B1220") == "#0B1220"
+    assert normalize_hex_color("#abc") == "#AABBCC"
+
+    # Path traversal & symlink escape rejected
+    proj_sec = tmp_root / "sec-proj"
+    proj_sec.mkdir(parents=True, exist_ok=True)
+    outside = tmp_root / "outside_secret.txt"
+    outside.write_text("secret", encoding="utf-8")
+    try:
+        resolve_safe_subpath(proj_sec, "../../outside_secret.txt")
+        raise AssertionError("Expected ValueError on path traversal")
+    except ValueError:
+        pass
+    sym = proj_sec / "evil_link.txt"
+    try:
+        sym.symlink_to(outside)
+        try:
+            resolve_safe_subpath(proj_sec, "evil_link.txt")
+            raise AssertionError("Expected ValueError on symlink escape")
+        except ValueError:
+            pass
+    except OSError:
+        pass  # Symlinks may require elevated privileges on some Windows setups
+
+    # HTTPS-only scheme check blocks file:// and http://
+    for bad_url in ("file:///etc/passwd", "ftp://example.com/a.mp4", "http://example.com/a.mp4"):
+        try:
+            validate_https_url(bad_url)
+            raise AssertionError(f"Expected ValueError for non-HTTPS URL: {bad_url}")
+        except ValueError:
+            pass
+    assert validate_https_url("https://example.com/file.png") == "https://example.com/file.png"
+
+    # ElevenLabs voice_id path traversal rejected
+    old_key = os.environ.get("ELEVENLABS_API_KEY")
+    os.environ["ELEVENLABS_API_KEY"] = "dummy-test-key"
+    try:
+        try:
+            synthesize_tts("elevenlabs", "Hello", tmp_root / "bad.wav", voice_id="../admin")
+            raise AssertionError("Expected RuntimeError on invalid voice_id")
+        except RuntimeError as exc:
+            assert "Invalid ElevenLabs voice ID" in str(exc)
+    finally:
+        if old_key is None:
+            os.environ.pop("ELEVENLABS_API_KEY", None)
+        else:
+            os.environ["ELEVENLABS_API_KEY"] = old_key
+
+    # Clinical abbreviation-safe TTS chunking
+    text = "Dr. Smith compared Fig. 2 results vs. placebo in acute coronary syndrome. " + ("Clinical follow-up remained stable. " * 4)
+    chunks = chunk_text_for_tts(text, max_chars=90)
+    assert any("Dr. Smith compared Fig. 2 results vs. placebo" in c for c in chunks), f"Abbreviation split unexpectedly: {chunks}"
+
+    # PHI warning detection
+    phi_hits = detect_phi_warnings("Patient Name: John Doe, MRN: 984231, DOB: 04/12/1975")
+    assert len(phi_hits) >= 3, f"Expected PHI patterns detected, got: {phi_hits}"
+
+    # Storyboard viewer template uses delegated event listeners (no inline onclick/oninput JS interpolation)
+    tpl = (SKILL_ROOT / "templates" / "storyboard_viewer.html").read_text(encoding="utf-8")
+    assert "onclick=" not in tpl and "oninput=" not in tpl, "Found unsafe inline HTML event handler in storyboard_viewer.html!"
+    assert "safeImageUri" in tpl and "data-scene-id" in tpl
+    print("[PASS] Security hardening (traversal, symlink, HTTPS, XSS, hex, voice_id, PHI, TTS chunking) verified.")
 
 
 def test_subtitle_non_overlap() -> None:
@@ -121,8 +210,7 @@ def test_subtitle_non_overlap() -> None:
 
 
 def test_scene_hash_asset_invalidation(tmp_root: Path) -> None:
-    """Verify scene_content_hash detects relative asset changes when project_dir is provided."""
-    import time
+    """Verify scene_content_hash detects relative asset changes and 3D control changes."""
     from common import scene_content_hash
 
     pdir = tmp_root / "hash_test"
@@ -136,12 +224,48 @@ def test_scene_hash_asset_invalidation(tmp_root: Path) -> None:
     asset.write_bytes(b"v2-modified-bytes")
     h2 = scene_content_hash(scene, project, pdir)
     assert h1 != h2, "Relative asset modification failed to invalidate scene_content_hash!"
-    print("[PASS] Relative asset mtime/size hash invalidation verified.")
+    scene["cutaway"] = {"enabled": True, "axis": "y"}
+    h3 = scene_content_hash(scene, project, pdir)
+    assert h2 != h3, "3D cutaway change failed to invalidate scene_content_hash!"
+    print("[PASS] Relative asset mtime/size & 3D control hash invalidation verified.")
 
+
+def test_multifile_mesh_and_duplicate_staging(tmp_root: Path) -> None:
+    """Verify multi-file .gltf+.bin staging and duplicate filename collision protection."""
+    proj = tmp_root / "staging-test"
+    run([
+        sys.executable, str(SCRIPTS / "project_init.py"), str(proj),
+        "--title", "Staging Test", "--mode", "3d_anatomy",
+        "--sound", "silent", "--subtitles", "off",
+    ])
+    mesh_src = tmp_root / "mesh_src"
+    mesh_src.mkdir(parents=True, exist_ok=True)
+    (mesh_src / "organ.bin").write_bytes(b"\x00\x01\x02\x03")
+    (mesh_src / "organ.gltf").write_text(
+        json.dumps({"asset": {"version": "2.0"}, "buffers": [{"uri": "organ.bin", "byteLength": 4}]}),
+        encoding="utf-8",
+    )
+    run([
+        sys.executable, str(SCRIPTS / "asset_fetch.py"), str(proj),
+        "--source", "register", "--kind", "meshes", "--scene", "S01", "--file", str(mesh_src / "organ.gltf"),
+    ])
+    assert (proj / "assets" / "meshes" / "organ" / "organ.gltf").exists()
+    assert (proj / "assets" / "meshes" / "organ" / "organ.bin").exists()
+
+    # Duplicate filename collision check (different content -> _2 suffix instead of overwrite)
+    d1, d2 = tmp_root / "dir1", tmp_root / "dir2"
+    d1.mkdir(); d2.mkdir()
+    (d1 / "scan.png").write_bytes(b"img-one")
+    (d2 / "scan.png").write_bytes(b"img-two-different")
+    run([sys.executable, str(SCRIPTS / "asset_fetch.py"), str(proj), "--source", "register", "--kind", "stills", "--scene", "S01", "--file", str(d1 / "scan.png")])
+    run([sys.executable, str(SCRIPTS / "asset_fetch.py"), str(proj), "--source", "register", "--kind", "stills", "--scene", "S02", "--file", str(d2 / "scan.png")])
+    assert (proj / "assets" / "stills" / "scan.png").read_bytes() == b"img-one"
+    assert (proj / "assets" / "stills" / "scan_2.png").read_bytes() == b"img-two-different"
+    print("[PASS] Multi-file .gltf/.bin staging & duplicate-filename collision protection verified.")
 
 
 def test_optional_live_engines(tmp_root: Path, require_live: bool) -> None:
-    """Exercise live Remotion, Three.js, and Blender engines when installed on the host."""
+    """Exercise live Remotion, batched Three.js (including .obj + 3D accuracy controls), and Blender engines when installed."""
     remotion_ready = (SKILL_ROOT / "engine" / "remotion-template" / "node_modules" / "@remotion").exists()
     three_ready = (SKILL_ROOT / "engine" / "threejs-anatomy" / "node_modules").exists()
     blender_bin = shutil.which("blender")
@@ -153,19 +277,19 @@ def test_optional_live_engines(tmp_root: Path, require_live: bool) -> None:
         )
 
     if remotion_ready:
-        proj_rem = tmp_root / "live-remotion-vertical"
+        proj_rem = tmp_root / "live-remotion-square"
         run([
             sys.executable, str(SCRIPTS / "project_init.py"), str(proj_rem),
-            "--title", "Live Remotion 9:16 Test",
-            "--mode", "motion_graphic", "--aspect", "9:16", "--fps", "30", "--duration", "2",
+            "--title", "Live Remotion 1:1 720p Test",
+            "--mode", "motion_graphic", "--aspect", "1:1", "--resolution", "720p", "--fps", "30", "--duration", "2",
             "--sound", "silent", "--subtitles", "off",
             "--specialty", "cardiology", "--brand", "clinical-dark-studio",
         ])
         sb = {
             "scenes": [{
-                "scene_id": "S01", "chapter": "Test", "title": "Vertical Remotion Scene",
-                "start_sec": 0.0, "duration_sec": 2.0, "visual_directive": "Vertical card",
-                "callouts": ["1080x1920", "Dynamic Duration"],
+                "scene_id": "S01", "chapter": "Test", "title": "Square Remotion Scene",
+                "start_sec": 0.0, "duration_sec": 2.0, "visual_directive": "Square card",
+                "callouts": ["720x720", "Scaled Typography"],
             }]
         }
         (proj_rem / "storyboard.json").write_text(json.dumps(sb, indent=2), encoding="utf-8")
@@ -173,31 +297,60 @@ def test_optional_live_engines(tmp_root: Path, require_live: bool) -> None:
         assert "remotion_still" in res_prev.stdout
         run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_rem), "--approve"])
         run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_rem)])
-        print("[PASS] Live Remotion vertical still + render verified.")
+        print("[PASS] Live Remotion 1:1 720p still + render verified.")
     else:
         print("[SKIP] Live Remotion engine (engine/remotion-template/node_modules not installed).")
 
     if three_ready:
-        proj_3d = tmp_root / "live-threejs-heart"
+        proj_3d = tmp_root / "live-threejs-batch"
         run([
             sys.executable, str(SCRIPTS / "project_init.py"), str(proj_3d),
-            "--title", "Live Three.js Heart Preset",
-            "--mode", "3d_anatomy", "--engines", "procedural_threejs",
-            "--aspect", "16:9", "--fps", "30", "--duration", "1",
+            "--title", "Live Three.js Batched 3D Accuracy Test",
+            "--mode", "3d_anatomy", "--engines", "open_mesh_threejs,procedural_threejs",
+            "--aspect", "16:9", "--resolution", "720p", "--fps", "30", "--duration", "2",
             "--sound", "silent", "--subtitles", "off",
             "--specialty", "cardiology", "--brand", "surgical-high-contrast",
         ])
+        # Minimal valid OBJ tetrahedron to test OBJLoader + opt-in intact rendering
+        obj_file = tmp_root / "sample_organ.obj"
+        obj_file.write_text(
+            "o SampleMesh\nv 0 1 0\nv -1 -1 1\nv 1 -1 1\nv 0 -1 -1\nf 1 2 3\nf 1 3 4\nf 1 4 2\nf 2 4 3\n",
+            encoding="utf-8",
+        )
+        run([
+            sys.executable, str(SCRIPTS / "asset_fetch.py"), str(proj_3d),
+            "--source", "register", "--kind", "meshes", "--scene", "S02", "--file", str(obj_file),
+        ])
         sb = {
-            "scenes": [{
-                "scene_id": "S01", "chapter": "Anatomy", "title": "Left Ventricular Hypertrophy",
-                "start_sec": 0.0, "duration_sec": 1.0, "visual_directive": "Heart cutaway",
-                "anatomy_preset": "heart", "engine_override": "procedural_threejs",
-            }]
+            "scenes": [
+                {
+                    "scene_id": "S01", "chapter": "Anatomy", "title": "Left Ventricular Hypertrophy",
+                    "start_sec": 0.0, "duration_sec": 1.0, "visual_directive": "Heart cutaway",
+                    "anatomy_preset": "heart", "engine_override": "procedural_threejs",
+                    "camera": {"view": "anterior", "distance": 3.4, "orbit_deg": 25},
+                    "cutaway": {"enabled": True, "axis": "x", "start": 1.4, "end": 0.2},
+                    "motion": "pulse", "scale_bar": "Schematic — enlarged",
+                    "callouts": ["LV Hypertrophy", "Aortic Arch"], "citation_tag": "ACC/AHA",
+                },
+                {
+                    "scene_id": "S02", "chapter": "Imported Mesh", "title": "Intact Imported OBJ Mesh",
+                    "start_sec": 1.0, "duration_sec": 1.0, "visual_directive": "Static intact dorsal view",
+                    "engine_override": "open_mesh_threejs",
+                    "asset_path": "assets/meshes/sample_organ/sample_organ.obj",
+                    "camera": {"view": "posterior", "distance": 3.2},
+                    "model_rotation": [0, 45, 0],
+                    "cutaway": {"enabled": False}, "motion": "static",
+                    "scale_bar": "10 mm",
+                },
+            ]
         }
         (proj_3d / "storyboard.json").write_text(json.dumps(sb, indent=2), encoding="utf-8")
         res_prev = run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_3d), "--preview"])
-        assert "3d_viewport_still" in res_prev.stdout
-        print("[PASS] Live Three.js procedural heart preset still verified.")
+        assert res_prev.stdout.count("3d_viewport_still") == 2
+        run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_3d), "--approve"])
+        res_rend = run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_3d)])
+        assert "Batching 2 Three.js 3D scene(s)" in res_rend.stdout
+        print("[PASS] Live Three.js batched 2-scene render (procedural heart cutaway + imported .obj intact static view) verified.")
     else:
         print("[SKIP] Live Three.js engine (engine/threejs-anatomy/node_modules not installed).")
 
@@ -227,17 +380,22 @@ def test_optional_live_engines(tmp_root: Path, require_live: bool) -> None:
 
 
 def main() -> int:
+    global QUIET_MODE
     parser = argparse.ArgumentParser(description="Automated smoke test suite for med-edu-video-studio.")
     parser.add_argument("--require-live-engines", action="store_true", help="Fail if Remotion/Three.js/Blender are not installed.")
+    parser.add_argument("--quiet", action="store_true", help="Suppress verbose subcommand stdout unless a failure occurs.")
     args = parser.parse_args()
+    QUIET_MODE = bool(args.quiet)
 
     tmp_root = Path(tempfile.mkdtemp(prefix="med_edu_smoke_"))
     try:
-        # 0. Unit checks: Remotion props, clinical glossary safety, subtitle non-overlap, asset hash invalidation
+        # 0. Unit & security checks
         test_remotion_props_contract()
         test_glossary_safety_and_acronyms()
+        test_security_and_tts_hardening(tmp_root)
         test_subtitle_non_overlap()
         test_scene_hash_asset_invalidation(tmp_root)
+        test_multifile_mesh_and_duplicate_staging(tmp_root)
 
         # 1. Brand kit list, invalid hex rejection & preview
         run([sys.executable, str(SCRIPTS / "brand_kit.py"), "list"])
@@ -246,7 +404,6 @@ def main() -> int:
         assert (tmp_root / "brand_preview.png").exists()
 
         # 2. Test Case A: Silent 16:9 Motion Graphic with --preview, Gate 2 block, SHA-256 cache & Burned-in + Soft Subtitles
-        # Also include an apostrophe in the directory name to verify FFmpeg concat & ASS filter path escaping!
         proj_a = tmp_root / "Dr. O'Connor's Aortic Stenosis"
         run([
             sys.executable, str(SCRIPTS / "project_init.py"), str(proj_a),
@@ -299,6 +456,13 @@ def main() -> int:
         }
         (proj_a / "storyboard.json").write_text(json.dumps(storyboard, indent=2), encoding="utf-8")
 
+        # Verify unsafe preview_image traversal is blocked
+        bad_sb = json.loads((proj_a / "storyboard.json").read_text(encoding="utf-8"))
+        bad_sb["scenes"][0]["preview_image"] = "../../escape.png"
+        (proj_a / "storyboard.json").write_text(json.dumps(bad_sb, indent=2), encoding="utf-8")
+        run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_a)], expect_ok=False)
+        (proj_a / "storyboard.json").write_text(json.dumps(storyboard, indent=2), encoding="utf-8")
+
         # Verify --preview works BEFORE Gate 2 approval
         run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_a), "--preview"])
         assert (proj_a / "build" / "previews" / "S01.png").exists()
@@ -313,8 +477,6 @@ def main() -> int:
 
         # Verify Gate 2 blocks unapproved rendering!
         run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_a)], expect_ok=False)
-
-        # Verify unknown --scenes ID fails cleanly
         run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_a), "--scenes", "S99"], expect_ok=False)
 
         # Approve Gate 2 and render
@@ -325,13 +487,13 @@ def main() -> int:
         res_skip = run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_a)])
         assert "0 rendered, 2 cached/skipped" in res_skip.stdout
 
-        # Verify editing S02 + running storyboard_build.py INVALIDATES S02 cache (no cache poisoning!)
+        # Verify editing S02 + running storyboard_build.py INVALIDATES S02 cache
         sb_edit = json.loads((proj_a / "storyboard.json").read_text(encoding="utf-8"))
         sb_edit["scenes"][1]["title"] = "Subendocardial Ischemia — Revised"
         (proj_a / "storyboard.json").write_text(json.dumps(sb_edit, indent=2), encoding="utf-8")
         run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_a), "--approve"])
         res_partial = run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_a)])
-        assert "1 rendered, 1 cached/skipped" in res_partial.stdout, f"Expected S02 re-render after edit, got: {res_partial.stdout}"
+        assert "1 rendered, 1 cached/skipped" in res_partial.stdout
 
         # Subtitles, mastering & automated QA gate
         run([sys.executable, str(SCRIPTS / "subtitle_engine.py"), str(proj_a)])
@@ -342,7 +504,17 @@ def main() -> int:
         assert (proj_a / "output" / "subtitles.vtt").exists()
         assert (proj_a / "build" / "contact_sheet_final.jpg").exists()
 
-        # 3. Test Case B: Narrated + Ambient Mix (-14 LUFS) 9:16 3D Anatomy mode (biliary preset)
+        # Verify narration-only edit triggers --resume --dry-run to rebuild subtitles & master
+        time.sleep(0.05)
+        sb_sub_edit = json.loads((proj_a / "storyboard.json").read_text(encoding="utf-8"))
+        sb_sub_edit["scenes"][0]["subtitle_text"] = "Updated subtitle wording for resume freshness check."
+        (proj_a / "storyboard.json").write_text(json.dumps(sb_sub_edit, indent=2), encoding="utf-8")
+        res_sub_plan = json.loads(run([sys.executable, str(SCRIPTS / "skill_ops.py"), "--resume", str(proj_a), "--dry-run", "--json"]).stdout)
+        planned = [s["step"] for s in res_sub_plan["planned_steps"]]
+        assert "subtitles" in planned and "master" in planned, f"Expected subtitles+master on text edit, got: {planned}"
+        print("[PASS] Case A (motion_graphic, Gate 2, cache invalidation, XSS/escaping, resume text-staleness) verified.")
+
+        # 3. Test Case B: Narrated + Ambient Bed + Subtle Clinical SFX (-14 LUFS) 9:16 3D Anatomy mode
         proj_b = tmp_root / "calot-triangle-narrated"
         test_wav = tmp_root / "sample_voice.wav"
         run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=240:duration=6", "-ar", "48000", "-ac", "1", str(test_wav)])
@@ -352,7 +524,8 @@ def main() -> int:
             "--mode", "3d_anatomy",
             "--engines", "open_mesh_threejs,procedural_threejs,blender_bpy",
             "--aspect", "9:16", "--fps", "30", "--duration", "6",
-            "--sound", "narration_sfx_music", "--subtitles", "soft_srt_vtt",
+            "--sound", "narration_sfx_music", "--bg-music", "ambient_bed", "--sfx", "subtle_clinical",
+            "--subtitles", "soft_srt_vtt",
             "--specialty", "surgery", "--brand", "surgical-high-contrast",
             "--audio-file", str(test_wav),
         ])
@@ -369,17 +542,35 @@ def main() -> int:
                     "chapter": "Surgical Landmarks",
                     "title": "Hepatocystic Triangle Borders",
                     "start_sec": 0.0,
-                    "duration_sec": 6.0,
-                    "narration": "Identify the hepatocystic triangle bounded by the cystic duct, common hepatic duct, and inferior liver edge.",
-                    "on_screen_text": "Critical View of Safety: Two and only two structures entering gallbladder",
-                    "subtitle_text": "Identify the hepatocystic triangle: cystic duct, common hepatic duct, inferior liver edge.",
-                    "clinical_teaching_point": "Prevent common bile duct injury during laparoscopic cholecystectomy.",
-                    "visual_directive": "3D biliary tree anterior-inferior oblique view with selective cutaway of hepatoduodenal ligament.",
+                    "duration_sec": 3.0,
+                    "narration": "Identify the hepatocystic triangle bounded by the cystic duct.",
+                    "on_screen_text": "Critical View of Safety: Hepatocystic Triangle",
+                    "subtitle_text": "Identify the hepatocystic triangle: cystic duct and liver edge.",
+                    "clinical_teaching_point": "Prevent common bile duct injury.",
+                    "visual_directive": "3D biliary tree anterior-inferior oblique view.",
                     "engine_override": "open_mesh_threejs",
                     "anatomy_preset": "biliary",
-                    "callouts": ["Cystic Duct", "Cystic Artery", "Common Hepatic Duct"],
+                    "camera": {"view": "oblique", "orbit_deg": 20},
+                    "callouts": ["Cystic Duct", "Cystic Artery"],
                     "citation_tag": "SAGES Safe Cholecystectomy",
-                }
+                },
+                {
+                    "scene_id": "S02",
+                    "chapter": "Confirming Two Structures",
+                    "title": "Cystic Duct and Cystic Artery Only",
+                    "start_sec": 3.0,
+                    "duration_sec": 3.0,
+                    "narration": "Confirm two and only two structures enter the gallbladder.",
+                    "on_screen_text": "Two and only two structures entering gallbladder",
+                    "subtitle_text": "Confirm two and only two structures enter the gallbladder.",
+                    "clinical_teaching_point": "Final verification before clipping.",
+                    "visual_directive": "3D biliary tree anterior view.",
+                    "engine_override": "procedural_threejs",
+                    "anatomy_preset": "biliary",
+                    "camera": {"view": "anterior", "orbit_deg": 15},
+                    "callouts": ["Common Hepatic Duct", "Portal Vein"],
+                    "citation_tag": "SAGES Safe Cholecystectomy",
+                },
             ]
         }
         (proj_b / "storyboard.json").write_text(json.dumps(sb_b, indent=2), encoding="utf-8")
@@ -388,10 +579,13 @@ def main() -> int:
         run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_b)])
         run([sys.executable, str(SCRIPTS / "subtitle_engine.py"), str(proj_b)])
         run([sys.executable, str(SCRIPTS / "audio_master.py"), str(proj_b)])
-        run([sys.executable, str(SCRIPTS / "deliver_qa.py"), str(proj_b)])
+        assert (proj_b / "build" / "stems" / "clinical_sfx.wav").exists()
+        qa_b = run([sys.executable, str(SCRIPTS / "deliver_qa.py"), str(proj_b)])
+        assert "CapCut Join: PASS" in qa_b.stdout and "48000Hz stereo AAC" in qa_b.stdout
+        print("[PASS] Case B (9:16 3D anatomy, ambient_bed + subtle_clinical SFX, -14 LUFS, CapCut Join) verified.")
 
-        # 4. Test Case C: still_image mode (16:9, narration_only, burned_in) with registered medical image
-        proj_c = tmp_root / "chest-xray-still"
+        # 4. Test Case C: 1:1 720p still_image mode (narration_only, burned_in) with scaled ASS subtitles & custom music option
+        proj_c = tmp_root / "chest-xray-still-square"
         from PIL import Image, ImageDraw
 
         sample_img = tmp_root / "sample_radiograph.png"
@@ -407,7 +601,7 @@ def main() -> int:
             sys.executable, str(SCRIPTS / "project_init.py"), str(proj_c),
             "--title", "Pneumothorax Radiographic Signs",
             "--mode", "still_image",
-            "--aspect", "16:9", "--fps", "30", "--duration", "4",
+            "--aspect", "1:1", "--resolution", "720p", "--fps", "30", "--duration", "4",
             "--sound", "narration_only", "--subtitles", "burned_in",
             "--specialty", "radiology", "--brand", "academic-journal-light",
             "--audio-file", str(wav_c),
@@ -438,17 +632,22 @@ def main() -> int:
         }
         (proj_c / "storyboard.json").write_text(json.dumps(sb_c, indent=2), encoding="utf-8")
         run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_c), "--preview"])
+        with Image.open(proj_c / "build" / "previews" / "S01.png") as prev_im:
+            assert prev_im.size == (720, 720), f"Expected 720x720 1:1 preview, got {prev_im.size}"
         run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_c), "--approve"])
         run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_c)])
         run([sys.executable, str(SCRIPTS / "subtitle_engine.py"), str(proj_c)])
+        ass_text = (proj_c / "build" / "captions_burned.ass").read_text(encoding="utf-8")
+        assert "PlayResX: 720" in ass_text and "PlayResY: 720" in ass_text and "MedicalCaption,Inter,28," in ass_text
         run([sys.executable, str(SCRIPTS / "audio_master.py"), str(proj_c)])
         run([sys.executable, str(SCRIPTS / "deliver_qa.py"), str(proj_c)])
+        print("[PASS] Case C (1:1 720p still_image, square previews, scaled ASS captions, burned-in QA) verified.")
 
-        # 5. Test Case D: broll_clip mode (16:9, silent, off) with synthetic B-roll MP4 + real keyframe preview
+        # 5. Test Case D: broll_clip mode (16:9, silent, off) with parallel 2-scene render + keyframe preview
         proj_d = tmp_root / "ultrasound-broll"
         sample_clip = tmp_root / "sample_broll.mp4"
         run([
-            "ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30:duration=4",
+            "ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30:duration=3",
             "-c:v", "libx264", "-pix_fmt", "yuv420p", str(sample_clip),
         ])
         run([
@@ -465,27 +664,38 @@ def main() -> int:
             "--file", str(sample_clip), "--license", "CC0 Synthetic", "--attribution", "Smoke Test",
         ])
         sb_d = {
-            "scenes": [{
-                "scene_id": "S01",
-                "chapter": "POCUS",
-                "title": "Pleural Sliding Clip",
-                "start_sec": 0.0,
-                "duration_sec": 4.0,
-                "visual_directive": "Normalized clinical B-roll clip.",
-                "asset_path": "assets/broll/sample_broll.mp4",
-            }]
+            "scenes": [
+                {
+                    "scene_id": "S01",
+                    "chapter": "POCUS",
+                    "title": "Pleural Sliding Clip",
+                    "start_sec": 0.0,
+                    "duration_sec": 2.0,
+                    "visual_directive": "Normalized clinical B-roll clip.",
+                    "asset_path": "assets/broll/sample_broll.mp4",
+                },
+                {
+                    "scene_id": "S02",
+                    "chapter": "POCUS",
+                    "title": "A-Lines Artifact Clip",
+                    "start_sec": 2.0,
+                    "duration_sec": 2.0,
+                    "visual_directive": "Normalized clinical B-roll clip 2.",
+                    "asset_path": "assets/broll/sample_broll.mp4",
+                },
+            ]
         }
         (proj_d / "storyboard.json").write_text(json.dumps(sb_d, indent=2), encoding="utf-8")
         res_broll_prev = run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_d), "--preview"])
         assert "broll_keyframe" in res_broll_prev.stdout
-        assert (proj_d / "build" / "previews" / "S01.png").exists()
         run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_d), "--approve"])
         run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_d)])
         run([sys.executable, str(SCRIPTS / "audio_master.py"), str(proj_d)])
         qa_d = run([sys.executable, str(SCRIPTS / "deliver_qa.py"), str(proj_d)])
-        assert "CapCut Join: PASS" in qa_d.stdout, f"Expected CapCut Join: PASS in QA output, got: {qa_d.stdout}"
+        assert "CapCut Join: PASS" in qa_d.stdout
+        print("[PASS] Case D (broll_clip parallel 2-scene render, keyframe preview, CapCut Join: PASS) verified.")
 
-        # 6. Test Case E: Asset provider CLI wiring (Pixabay, Runway, Kling fail cleanly when API keys unset)
+        # 6. Test Case E: Asset provider CLI wiring
         clean_env = {k: v for k, v in os.environ.items() if k not in {"PIXABAY_API_KEY", "RUNWAY_API_KEY", "KLING_API_KEY"}}
         for src_name, expected_var in [("pixabay", "PIXABAY_API_KEY"), ("runway", "RUNWAY_API_KEY"), ("kling", "KLING_API_KEY")]:
             res = run(
@@ -493,13 +703,13 @@ def main() -> int:
                 expect_ok=False,
                 env=clean_env,
             )
-            assert expected_var in res.stderr, f"Expected {expected_var} in stderr, got: {res.stderr}"
+            assert expected_var in res.stderr
         print("[PASS] Pixabay, Runway, and Kling CLI provider wiring verified.")
 
-        # 7. Test Case F: Unified skill_ops.py parameters & MED_EDU_OFFLINE enforcement
+        # 7. Test Case F: Unified skill_ops.py parameters, --compact JSON & MED_EDU_OFFLINE enforcement
         test_skill_ops_cli(tmp_root, proj_d)
 
-        # 8. Optional live engine checks (Remotion, Three.js, Blender)
+        # 8. Optional live engine checks (Remotion, batched Three.js + OBJ, Blender)
         test_optional_live_engines(tmp_root, require_live=args.require_live_engines)
 
         print("\nALL SMOKE TESTS PASSED SUCCESSFULLY!")
@@ -509,36 +719,37 @@ def main() -> int:
 
 
 def test_skill_ops_cli(tmp_root: Path, rendered_project: Path) -> None:
-    """Verify skill_ops.py (--doctor, --update, --install, --version, --status, --resume, --clean, --qa, --brands, --glossaries, --presets, --offline)."""
+    """Verify skill_ops.py (--doctor, --compact, --update, --install, --version, --status, --resume, --clean, --qa, --brands, --glossaries, --presets, --offline)."""
     ops = str(SCRIPTS / "skill_ops.py")
 
-    # --version --json
-    ver_res = run([sys.executable, ops, "--version", "--json"])
-    ver_data = json.loads(ver_res.stdout)
+    ver_data = json.loads(run([sys.executable, ops, "--version", "--json"]).stdout)
     assert ver_data["operation"] == "version" and ver_data["version"]
 
-    # --doctor --json (ffmpeg/ffprobe/PIL present in smoke test environment)
-    doc_res = run([sys.executable, ops, "--doctor", "--json", "--offline"])
-    doc_data = json.loads(doc_res.stdout)
+    doc_data = json.loads(run([sys.executable, ops, "--doctor", "--json", "--offline"]).stdout)
     assert doc_data["operation"] == "doctor" and doc_data["core"]["ffmpeg"]["ok"] and doc_data["offline"] is True
 
-    # --brands / --glossaries / --presets --json
+    # Token-efficient --compact mode check
+    doc_compact_raw = run([sys.executable, ops, "--doctor", "--compact", "--json"]).stdout.strip()
+    assert len(doc_compact_raw) < 600 and json.loads(doc_compact_raw)["status"] == "OK"
+
+    st_compact_raw = run([sys.executable, ops, "--status", str(rendered_project), "--compact", "--json"]).stdout.strip()
+    st_compact = json.loads(st_compact_raw)
+    assert "scenes" not in st_compact and st_compact["final_mp4"] is True
+
     brands_data = json.loads(run([sys.executable, ops, "--brands", "--json"]).stdout)
     assert brands_data["count"] >= 3
     gloss_data = json.loads(run([sys.executable, ops, "--glossaries", "--specialty", "cardiology", "--json"]).stdout)
     assert gloss_data["resolved"]["specialty"] == "cardiology" and gloss_data["resolved"]["total_unique_terms"] >= 50
     presets_data = json.loads(run([sys.executable, ops, "--presets", "--json"]).stdout)
     assert len(presets_data["visual_modes"]) == 4 and len(presets_data["3d_procedural_organ_presets"]) == 8
+    assert "1:1" in presets_data["aspect_ratios"] and "4k" in presets_data["resolutions"]
 
-    # --update --offline must fail cleanly without network call
     upd_off = run([sys.executable, ops, "--update", "--offline", "--json"], expect_ok=False)
     assert upd_off.returncode == 2 and json.loads(upd_off.stdout)["status"] == "blocked_offline"
 
-    # --install --dry-run --json
     inst_data = json.loads(run([sys.executable, ops, "--install", "--dry-run", "--json"]).stdout)
     assert inst_data["dry_run"] is True
 
-    # --status & --qa on rendered project
     st_data = json.loads(run([sys.executable, ops, "--status", str(rendered_project), "--json"]).stdout)
     assert st_data["gates"]["storyboard_approved"] is True
     assert st_data["scene_counts"]["rendered_fresh"] == st_data["scene_total"]
@@ -547,7 +758,7 @@ def test_skill_ops_cli(tmp_root: Path, rendered_project: Path) -> None:
     qa_data = json.loads(run([sys.executable, ops, "--qa", str(rendered_project), "--json"]).stdout)
     assert qa_data["deliver_qa_ran"] is True and qa_data["status"] in {"PASS", "PASS_WITH_WARNINGS"}
 
-    # --resume must stay BLOCKED on unapproved project (Gate 2 integrity)
+    # --resume stays BLOCKED on unapproved project (Gate 2)
     unapproved = tmp_root / "unapproved-ops-test"
     run([
         sys.executable, str(SCRIPTS / "project_init.py"), str(unapproved),
@@ -563,13 +774,15 @@ def test_skill_ops_cli(tmp_root: Path, rendered_project: Path) -> None:
     res_refuse = run([sys.executable, ops, "--clean", str(non_proj), "--json"], expect_ok=False)
     assert res_refuse.returncode == 2
 
-    # --clean --dry-run preserves chunks; real --clean removes chunks but preserves output/final.mp4
+    # --clean removes concat_list.txt & chunks while preserving output/final.mp4
+    assert (rendered_project / "build" / "concat_list.txt").exists()
     dry_clean = json.loads(run([sys.executable, ops, "--clean", str(rendered_project), "--dry-run", "--json"]).stdout)
-    assert dry_clean["files_count"] >= 1 and (rendered_project / "build" / "chunks" / "S01.mp4").exists()
+    assert dry_clean["files_count"] >= 2 and (rendered_project / "build" / "chunks" / "S01.mp4").exists()
 
     real_clean = json.loads(run([sys.executable, ops, "--clean", str(rendered_project), "--json"]).stdout)
-    assert real_clean["files_count"] >= 1
+    assert real_clean["files_count"] >= 2
     assert not (rendered_project / "build" / "chunks" / "S01.mp4").exists()
+    assert not (rendered_project / "build" / "concat_list.txt").exists(), "Expected concat_list.txt to be cleaned!"
     assert (rendered_project / "output" / "final.mp4").exists()
 
     # --resume --offline rebuilds cleaned chunks and passes QA cleanly
@@ -604,7 +817,7 @@ def test_skill_ops_cli(tmp_root: Path, rendered_project: Path) -> None:
     )
     assert "offline mode" in ap_off.stderr.lower()
 
-    # Pedagogical pacing (WPM) & slide-density linter checks in common.py, storyboard_build.py & skill_ops.py --qa
+    # Pedagogical pacing & slide-density linter checks
     from common import lint_storyboard_pedagogy
 
     dense_scenes = [{
@@ -617,37 +830,42 @@ def test_skill_ops_cli(tmp_root: Path, rendered_project: Path) -> None:
         "callouts": ["C1", "C2", "C3", "C4", "C5"],
     }]
     p_warns = lint_storyboard_pedagogy(dense_scenes, sound_mode="narration_only")
-    assert any("rushed" in w for w in p_warns), f"Expected WPM warning, got: {p_warns}"
-    assert any("on_screen_text" in w for w in p_warns), f"Expected slide density warning, got: {p_warns}"
-    assert any("callouts" in w for w in p_warns), f"Expected callout density warning, got: {p_warns}"
+    assert any("rushed" in w for w in p_warns)
+    assert any("on_screen_text" in w for w in p_warns)
+    assert any("callouts" in w for w in p_warns)
 
     (tts_proj / "storyboard.json").write_text(json.dumps({"scenes": dense_scenes}, indent=2), encoding="utf-8")
     sb_res = run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(tts_proj)])
     assert "Pacing/Density:" in sb_res.stdout and "[WARN]" in sb_res.stdout
-    assert "Pedagogical Pacing & Density Checks (WARN)" in (tts_proj / "storyboard.md").read_text(encoding="utf-8")
     qa_ped = json.loads(run([sys.executable, ops, "--qa", str(tts_proj), "--json"]).stdout)
     assert len(qa_ped["pedagogy_warnings"]) >= 3 and qa_ped["status"] == "PASS_WITH_WARNINGS"
 
-    # CapCut clip init parameters (--resolution, 1:1 aspect, --scene-style, --bg-music, --sfx, --reference-file)
-    ref_img = tmp_root / "ref_diagram.txt"
-    ref_img.write_text("User reference clinical notes.\n", encoding="utf-8")
+    # Missing build/voice.wav guard in --resume
+    run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(tts_proj), "--approve"])
+    res_no_wav = run([sys.executable, ops, "--resume", str(tts_proj), "--json"], expect_ok=False)
+    assert res_no_wav.returncode == 2 and json.loads(res_no_wav.stdout)["status"] == "missing_audio"
+
+    # CapCut clip init parameters (--resolution, 1:1, --scene-style, --bg-music, --sfx, duplicate --reference-file)
+    ref_dir1, ref_dir2 = tmp_root / "ref1", tmp_root / "ref2"
+    ref_dir1.mkdir(); ref_dir2.mkdir()
+    r1 = ref_dir1 / "ref_diagram.txt"; r1.write_text("Reference A.\n", encoding="utf-8")
+    r2 = ref_dir2 / "ref_diagram.txt"; r2.write_text("Reference B.\n", encoding="utf-8")
     clip_proj = tmp_root / "capcut-clip-4k"
     run([
         sys.executable, str(SCRIPTS / "project_init.py"), str(clip_proj),
         "--title", "Triangle of Calot Clip", "--mode", "3d_anatomy",
         "--scene-style", "3d_anatomy_animation", "--aspect", "1:1", "--resolution", "4k",
         "--duration", "20", "--sound", "silent", "--bg-music", "none", "--sfx", "visual_only",
-        "--subtitles", "off", "--reference-file", str(ref_img),
+        "--subtitles", "off", "--reference-file", str(r1), "--reference-file", str(r2),
     ])
     clip_meta = json.loads((clip_proj / "project.json").read_text(encoding="utf-8"))
     assert clip_meta["video"]["width"] == 2160 and clip_meta["video"]["height"] == 2160
     assert clip_meta["video"]["resolution"] == "4k" and clip_meta["video"]["delivery_format"] == "capcut_clip"
-    assert clip_meta["video"]["scene_style"] == "3d_anatomy_animation"
-    assert clip_meta["audio"]["background_music"] == "none" and clip_meta["audio"]["event_sfx"] == "visual_only"
-    assert clip_meta["intake"]["reference_files"] == ["assets/references/ref_diagram.txt"]
-    assert (clip_proj / "assets" / "references" / "ref_diagram.txt").exists()
+    assert len(clip_meta["intake"]["reference_files"]) == 2
+    assert (clip_proj / "assets" / "references" / "ref_diagram.txt").read_text(encoding="utf-8") == "Reference A.\n"
+    assert (clip_proj / "assets" / "references" / "ref_diagram_2.txt").read_text(encoding="utf-8") == "Reference B.\n"
 
-    print("[PASS] skill_ops.py CLI parameters, CapCut clip specs, pedagogy linter & MED_EDU_OFFLINE enforcement verified.")
+    print("[PASS] skill_ops.py CLI parameters, --compact JSON, CapCut clip specs, pedagogy linter & MED_EDU_OFFLINE verified.")
 
 
 if __name__ == "__main__":

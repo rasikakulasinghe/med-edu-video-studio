@@ -115,7 +115,6 @@ def build_cues_from_scenes(
                     c_end = scene_end
                 cues.append({"start": round(c_start, 3), "end": round(c_end, 3), "lines": grp})
         else:
-            # Character-weighted duration allocation so short tail cues are not stretched awkwardly
             weights = [max(4, sum(len(line) for line in grp)) for grp in groups]
             total_wt = sum(weights)
             cursor = start
@@ -142,7 +141,12 @@ def main() -> int:
     args = parser.parse_args()
 
     project_dir = Path(args.project_dir).resolve()
-    project = load_project(project_dir)
+    try:
+        project = load_project(project_dir)
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+
     sub_cfg = project.get("subtitles", {})
     mode = sub_cfg.get("mode", "off")
     if mode == "off":
@@ -196,10 +200,17 @@ def main() -> int:
 
     w = int(project["video"]["width"])
     h = int(project["video"]["height"])
-    is_vertical = project["video"]["aspect_ratio"] == "9:16"
+    aspect = project["video"]["aspect_ratio"]
+    is_vertical = aspect == "9:16"
+    # Scale ASS typography and margins cleanly across 720p, 1080p, 4K, and 1:1
+    scale = min(w, h) / 1080.0
     font_name = brand.get("typography", {}).get("body_font", "Inter")
-    font_size = 44 if not is_vertical else 48
-    margin_v = 68 if not is_vertical else int(brand.get("layout", {}).get("safe_margin_9_16_bottom_px", 280))
+    base_font = 48 if is_vertical else (42 if aspect == "1:1" else 44)
+    font_size = max(20, int(round(base_font * scale)))
+    outline_px = max(6, int(round(12 * scale)))
+    margin_lr = max(32, int(round(64 * scale)))
+    base_margin_v = int(brand.get("layout", {}).get("safe_margin_9_16_bottom_px", 280)) if is_vertical else 68
+    margin_v = max(28, int(round(base_margin_v * scale)))
     primary_ass = hex_to_ass_bgr(brand["palette"].get("text_primary", "#F8FAFC"), "00")
     back_ass = hex_to_ass_bgr(brand["palette"].get("background", "#0B1220"), "30")
 
@@ -211,7 +222,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: MedicalCaption,{font_name},{font_size},{primary_ass},&H0000FFFF,{back_ass},{back_ass},0,0,0,0,100,100,0,0,3,12,0,2,64,64,{margin_v},1
+Style: MedicalCaption,{font_name},{font_size},{primary_ass},&H0000FFFF,{back_ass},{back_ass},0,0,0,0,100,100,0,0,3,{outline_px},0,2,{margin_lr},{margin_lr},{margin_v},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text

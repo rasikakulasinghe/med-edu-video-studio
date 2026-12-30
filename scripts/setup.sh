@@ -64,10 +64,15 @@ if [[ "$MODE" == "install" ]]; then
   fi
 fi
 
+if ! python3 -c "import PIL" >/dev/null 2>&1; then
+  printf "  [MISSING] %-16s (%s)\n" "Pillow (PIL)" "required"
+  MISSING_CORE=1
+fi
+
 if [[ "$MISSING_CORE" -ne 0 ]]; then
-  echo "ACTION NEEDED: Install missing required tools (python3, ffmpeg, ffprobe)."
+  echo "ACTION NEEDED: Install missing required tools (python3, Pillow, ffmpeg, ffprobe)."
   echo "  Ubuntu/Debian: sudo apt-get update && sudo apt-get install -y ffmpeg python3-pil"
-  echo "  macOS        : brew install ffmpeg python"
+  echo "  macOS        : brew install ffmpeg python && pip3 install pillow"
   exit 1
 fi
 echo "Preflight OK."

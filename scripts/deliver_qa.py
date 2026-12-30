@@ -72,20 +72,41 @@ def build_contact_sheet(ffmpeg: str, mp4: Path, duration: float, out_jpg: Path, 
 
     try:
         safe_dur = max(0.2, duration)
-        for i in range(total):
-            t = max(0.0, min(max(0.0, safe_dur - 0.1), safe_dur * (i + 0.5) / total))
-            fp = tmp_dir / f"f_{i:02d}.png"
-            subprocess.run(
-                [ffmpeg, "-y", "-v", "error", "-ss", f"{t:.2f}", "-i", str(mp4), "-frames:v", "1", str(fp)],
-                check=False,
-            )
-            if not fp.exists():
+        timestamps = [max(0.0, min(max(0.0, safe_dur - 0.1), safe_dur * (i + 0.5) / total)) for i in range(total)]
+
+        # Fast single-pass extraction via fps filter; falls back to per-timestamp seek for ultra-short clips
+        sample_rate = max(0.05, total / safe_dur)
+        pattern = str(tmp_dir / "batch_%02d.png")
+        subprocess.run(
+            [
+                ffmpeg, "-y", "-v", "error", "-i", str(mp4),
+                "-vf", f"fps={sample_rate:.6f}",
+                "-frames:v", str(total), pattern,
+            ],
+            check=False,
+        )
+        batch_files = sorted(tmp_dir.glob("batch_*.png"))
+        frame_pairs: list[tuple[float, Path]] = []
+        if len(batch_files) >= max(2, total - 1):
+            for idx, fp in enumerate(batch_files[:total]):
+                t = timestamps[min(idx, len(timestamps) - 1)]
+                frame_pairs.append((t, fp))
+        else:
+            for i, t in enumerate(timestamps):
+                fp = tmp_dir / f"f_{i:02d}.png"
                 subprocess.run(
-                    [ffmpeg, "-y", "-v", "error", "-i", str(mp4), "-frames:v", "1", str(fp)],
+                    [ffmpeg, "-y", "-v", "error", "-ss", f"{t:.2f}", "-i", str(mp4), "-frames:v", "1", str(fp)],
                     check=False,
                 )
-            if not fp.exists():
-                continue
+                if not fp.exists():
+                    subprocess.run(
+                        [ffmpeg, "-y", "-v", "error", "-i", str(mp4), "-frames:v", "1", str(fp)],
+                        check=False,
+                    )
+                if fp.exists():
+                    frame_pairs.append((t, fp))
+
+        for t, fp in frame_pairs:
             with Image.open(fp) as raw_im:
                 im = raw_im.convert("RGB")
             small = im.resize((32, 18))
@@ -95,7 +116,6 @@ def build_contact_sheet(ffmpeg: str, mp4: Path, duration: float, out_jpg: Path, 
                 black_frames += 1
             im.thumbnail((480, 480))
             thumbs.append((t, im))
-            fp.unlink(missing_ok=True)
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
@@ -120,15 +140,20 @@ def main() -> int:
     parser.add_argument("project_dir")
     args = parser.parse_args()
 
-    ffmpeg = which_any("ffmpeg")
-    ffprobe = which_any("ffprobe")
+    ffmpeg = which_any("ffmpeg", "ffmpeg.exe")
+    ffprobe = which_any("ffprobe", "ffprobe.exe")
     if not ffmpeg or not ffprobe:
         print("ERROR: ffmpeg and ffprobe are required for QA.", file=sys.stderr)
         return 2
 
     project_dir = Path(args.project_dir).resolve()
-    project = load_project(project_dir)
-    brand = load_brand_kit(project_dir)
+    try:
+        project = load_project(project_dir)
+        brand = load_brand_kit(project_dir)
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+
     final_mp4 = project_dir / "output" / "final.mp4"
     if not final_mp4.exists():
         print(f"FAIL: {final_mp4} does not exist.", file=sys.stderr)
@@ -184,7 +209,7 @@ def main() -> int:
             msg = f"CapCut compatibility: pixel format is '{v_pix}', expected 'yuv420p'."
             failures.append(msg)
             capcut_issues.append(msg)
-        if v_sar not in {"1:1", "0:1", "N/A", ""}:
+        if v_sar not in {"1:1", "N/A", ""}:
             msg = f"CapCut compatibility: non-square SAR '{v_sar}' (expected 1:1 for clean timeline joins)."
             failures.append(msg)
             capcut_issues.append(msg)
@@ -209,17 +234,21 @@ def main() -> int:
 
     sound_mode = project["audio"]["sound_mode"]
     lufs = None
+    audio_desc = "silent"
     if sound_mode == "silent":
         if a_streams:
             failures.append("Sound mode is 'silent' but output/final.mp4 contains an audio stream.")
     else:
         if not a_streams:
             failures.append(f"Sound mode is '{sound_mode}' but output/final.mp4 has no audio stream.")
+            audio_desc = "missing audio"
         else:
             a_st = a_streams[0]
             a_codec = str(a_st.get("codec_name") or "").lower()
-            a_sr = str(a_st.get("sample_rate") or "")
+            a_sr = str(a_st.get("sample_rate") or "?")
             a_ch = int(a_st.get("channels") or 0)
+            ch_label = "stereo" if a_ch == 2 else (f"{a_ch}ch")
+            audio_desc = f"{a_sr}Hz {ch_label} {a_codec.upper()}"
             if a_codec != "aac":
                 msg = f"CapCut compatibility: audio codec is '{a_codec}', expected 'aac'."
                 failures.append(msg)
@@ -242,7 +271,6 @@ def main() -> int:
         if not ass_p.exists() or ass_p.stat().st_size == 0:
             failures.append("Burned-in subtitles requested but build/captions_burned.ass is missing or empty.")
 
-    # WCAG Brand Contrast check
     pal = brand["palette"]
     ratio = contrast_ratio(pal["text_primary"], pal["background"])
     if ratio < 4.5:
@@ -251,7 +279,6 @@ def main() -> int:
     if accent_ratio < 3.0:
         warnings.append(f"Brand accent contrast {accent_ratio}:1 is below WCAG AA graphical minimum 3.0:1")
 
-    # Clinical facts & asset attribution unresolved marker audit
     for doc_name in ("clinical_facts.md", "assets_license.md"):
         doc_path = project_dir / doc_name
         if doc_path.exists():
@@ -259,7 +286,6 @@ def main() -> int:
             if markers:
                 warnings.append(f"{doc_name} has {len(markers)} unresolved marker(s) (TODO/UNVERIFIED/TBD).")
 
-    # Contact sheet & black frame check
     sheet_path = project_dir / "build" / "contact_sheet_final.jpg"
     sampled, black_frames = build_contact_sheet(ffmpeg, final_mp4, actual_dur, sheet_path)
     if black_frames > 0:
@@ -268,7 +294,7 @@ def main() -> int:
     capcut_summary = "PASS" if not capcut_issues else f"ISSUES ({len(capcut_issues)})"
     print("=== med-edu-video-studio QA Report ===")
     print(f"  File       : {final_mp4}")
-    print(f"  CapCut Join: {capcut_summary} ({v_codec} {v_pix}, SAR {v_sar}, {'silent' if sound_mode == 'silent' else '48kHz stereo AAC'})")
+    print(f"  CapCut Join: {capcut_summary} ({v_codec} {v_pix}, SAR {v_sar}, {audio_desc})")
     print(f"  Duration   : {actual_dur:.2f}s (expected {expected_dur:.2f}s)")
     print(f"  Audio      : {sound_mode}" + (f" ({lufs:.1f} LUFS)" if lufs is not None else ""))
     print(f"  Subtitles  : {sub_mode}")

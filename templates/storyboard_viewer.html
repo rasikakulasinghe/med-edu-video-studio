@@ -207,9 +207,9 @@
     <div class="meta-row" id="meta-pills"></div>
   </div>
   <div class="controls">
-    <button id="btn-cards" class="active" onclick="setView('cards')">Cards (Image + Text)</button>
-    <button id="btn-table" onclick="setView('table')">Compact Table</button>
-    <button class="primary" onclick="copyReviewSummary()">Copy Approval / Edit Summary</button>
+    <button id="btn-cards" class="active" data-view="cards">Cards (Image + Text)</button>
+    <button id="btn-table" data-view="table">Compact Table</button>
+    <button id="btn-copy" class="primary">Copy Approval / Edit Summary</button>
   </div>
 </header>
 <main>
@@ -232,6 +232,11 @@ function esc(val) {
     .replace(/'/g, "&#39;");
 }
 
+function safeImageUri(uri) {
+  if (typeof uri !== "string") return "";
+  return /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i.test(uri) ? uri : "";
+}
+
 function fmtTime(sec) {
   const m = Math.floor(sec / 60);
   const s = (sec % 60).toFixed(1).padStart(4, "0");
@@ -247,8 +252,8 @@ function showToast(msg) {
 
 function applySceneClasses(sceneId) {
   const st = (reviewState[sceneId] || {}).status || "pending";
-  const card = document.getElementById(`card-${sceneId}`);
-  const seg = document.getElementById(`seg-${sceneId}`);
+  const card = document.querySelector(`.scene-card[data-scene-id="${CSS.escape(sceneId)}"]`);
+  const seg = document.querySelector(`.t-seg[data-scene-id="${CSS.escape(sceneId)}"]`);
   if (card) {
     card.classList.remove("pending", "approved", "revise");
     card.classList.add(st);
@@ -341,7 +346,7 @@ function renderAll() {
     const sid = esc(sc.scene_id);
     const st = (reviewState[sc.scene_id] || {}).status || "pending";
     const pct = Math.max(8, Math.round((sc.duration_sec / total) * 100));
-    return `<div class="t-seg ${st}" id="seg-${sid}" style="flex:${pct}" onclick="document.getElementById('card-${sid}').scrollIntoView({behavior:'smooth'})">
+    return `<div class="t-seg ${st}" data-scene-id="${sid}" data-action="jump" style="flex:${pct}">
       <strong>${sid}</strong> · ${esc(sc.duration_sec)}s<br/>
       <span style="color:var(--muted)">${esc((sc.title || "").slice(0, 22))}</span>
     </div>`;
@@ -351,10 +356,11 @@ function renderAll() {
     const sid = esc(sc.scene_id);
     const st = reviewState[sc.scene_id] || { status: "pending", note: "" };
     const callouts = (sc.callouts || []).map(c => `<span class="chip">${esc(c)}</span>`).join("");
-    const imgHtml = sc.preview_data_uri
-      ? `<img src="${esc(sc.preview_data_uri)}" alt="Preview ${sid}" />`
+    const safeImg = safeImageUri(sc.preview_data_uri);
+    const imgHtml = safeImg
+      ? `<img src="${esc(safeImg)}" alt="Preview ${sid}" />`
       : `<div style="padding:30px;color:var(--muted)">No preview image generated yet</div>`;
-    return `<article class="scene-card ${st.status}" id="card-${sid}">
+    return `<article class="scene-card ${st.status}" data-scene-id="${sid}">
       <div class="preview-wrap">
         <span class="time-badge">${sid} · ${fmtTime(sc.start_sec)} – ${fmtTime(sc.start_sec + sc.duration_sec)} (${esc(sc.duration_sec)}s)</span>
         ${imgHtml}
@@ -369,9 +375,9 @@ function renderAll() {
         <div class="field"><div class="label">Visual Directive (${esc(sc.engine_override || STORYBOARD.video.mode)})</div><div class="box">${esc(sc.visual_directive)}</div></div>
         ${callouts ? `<div class="field"><div class="label">Anatomical / Clinical Callouts</div><div class="chips">${callouts}</div></div>` : ""}
         <div class="review-bar">
-          <button class="${st.status === 'approved' ? 'primary' : ''}" onclick="setStatus('${sid}','approved')">Approve Scene</button>
-          <button class="${st.status === 'revise' ? 'active' : ''}" onclick="setStatus('${sid}','revise')">Flag Edit</button>
-          <input class="note-input" placeholder="Optional edit note for ${sid} (e.g., rotate 3D camera, fix dose)..." value="${esc(st.note || '')}" oninput="setNote('${sid}', this.value)" />
+          <button type="button" class="${st.status === 'approved' ? 'primary' : ''}" data-action="status" data-scene-id="${sid}" data-status="approved">Approve Scene</button>
+          <button type="button" class="${st.status === 'revise' ? 'active' : ''}" data-action="status" data-scene-id="${sid}" data-status="revise">Flag Edit</button>
+          <input class="note-input" data-action="note" data-scene-id="${sid}" placeholder="Optional edit note for ${sid} (e.g., rotate 3D camera, fix dose)..." value="${esc(st.note || '')}" />
         </div>
       </div>
     </article>`;
@@ -379,15 +385,48 @@ function renderAll() {
 
   document.getElementById("view-table").innerHTML = `<table class="compact">
     <thead><tr><th>Scene</th><th>Preview</th><th>Timing</th><th>Narration / Subtitles</th><th>Visual Directive &amp; Callouts</th><th>Citation</th></tr></thead>
-    <tbody>${STORYBOARD.scenes.map(sc => `<tr>
+    <tbody>${STORYBOARD.scenes.map(sc => {
+      const safeImg = safeImageUri(sc.preview_data_uri);
+      return `<tr>
       <td><strong>${esc(sc.scene_id)}</strong><br/>${esc(sc.title)}</td>
-      <td>${sc.preview_data_uri ? `<img src="${esc(sc.preview_data_uri)}" alt="${esc(sc.scene_id)}" />` : "—"}</td>
+      <td>${safeImg ? `<img src="${esc(safeImg)}" alt="${esc(sc.scene_id)}" />` : "—"}</td>
       <td>${fmtTime(sc.start_sec)}–${fmtTime(sc.start_sec + sc.duration_sec)}<br/>(${esc(sc.duration_sec)}s)</td>
       <td>${esc(sc.narration || sc.on_screen_text || "—")}</td>
       <td>${esc(sc.visual_directive)}<br/><em>${esc((sc.callouts || []).join(" · "))}</em></td>
       <td>${esc(sc.citation_tag || "—")}</td>
-    </tr>`).join("")}</tbody></table>`;
+    </tr>`;
+    }).join("")}</tbody></table>`;
 }
+
+document.addEventListener("click", (ev) => {
+  const viewBtn = ev.target.closest("[data-view]");
+  if (viewBtn) {
+    setView(viewBtn.dataset.view);
+    return;
+  }
+  if (ev.target.closest("#btn-copy")) {
+    copyReviewSummary();
+    return;
+  }
+  const statusBtn = ev.target.closest("[data-action='status']");
+  if (statusBtn) {
+    setStatus(statusBtn.dataset.sceneId, statusBtn.dataset.status);
+    return;
+  }
+  const jumpEl = ev.target.closest("[data-action='jump']");
+  if (jumpEl) {
+    const sid = jumpEl.dataset.sceneId;
+    const card = document.querySelector(`.scene-card[data-scene-id="${CSS.escape(sid)}"]`);
+    if (card) card.scrollIntoView({ behavior: "smooth" });
+  }
+});
+
+document.addEventListener("input", (ev) => {
+  const inp = ev.target.closest("input[data-action='note']");
+  if (inp) {
+    setNote(inp.dataset.sceneId, inp.value);
+  }
+});
 
 renderAll();
 </script>

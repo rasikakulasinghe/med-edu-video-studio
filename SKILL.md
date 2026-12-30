@@ -41,8 +41,8 @@ Composable modifiers: `--json` (machine-readable output), `--dry-run` (preview w
    - **Gate 2 (Stage 3):** Present compact scene table, Clinical Fact Diff, and `storyboard_viewer.html` (with real preview stills) and **STOP** until explicitly approved. Never run full MP4 render before approval.
 3. **Single Scene Type / Visual Mode per Clip:** Lock one engine mode: `motion_graphic` (infographic / 2D animation), `still_image`, `broll_clip`, or `3d_anatomy` (combine `open_mesh_threejs`, `procedural_threejs`, `blender_bpy`).
 4. **User References & Clinical Accuracy First:** User-attached references (graphics, 3D models, slides, scripts, dosages, guidelines) are primary ground truth. Only verify/supplement missing claims (PubMed/OpenAlex/guidelines) and log additions in `<P>/clinical_facts.md`. Never fabricate data or anatomy.
-5. **Honest Reporting & Secrets in Env Only:** Report only executed results and disclose CPU/simplified fallbacks transparently. API keys (`GEMINI_API_KEY`, `ELEVENLABS_API_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY`, `RUNWAY_API_KEY`, `KLING_API_KEY`) live only in env vars.
-6. **Token Hygiene:** Load each reference file at most once per run, only when entering its stage/mode. **Never** read `<P>/storyboard_viewer.html` (base64 images), `<P>/build/words.json`, or `<P>/glossary.json` into context — inspect `<P>/storyboard.md`, `skill_ops.py --status <P>`, and `<P>/build/contact_sheet_final.jpg`.
+5. **Honest Reporting, PHI Safety & Secrets in Env Only:** Report only executed results and disclose CPU/simplified/schematic fallbacks transparently. API keys (`GEMINI_API_KEY`, `ELEVENLABS_API_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY`, `RUNWAY_API_KEY`, `KLING_API_KEY`) live only in env vars. Confirm clinical text/scans are PHI-de-identified before calling any cloud TTS/video API.
+6. **Token Hygiene:** Load each reference file at most once per run, only when entering its stage/mode. **Never** read `<P>/storyboard_viewer.html` (base64 images), `<P>/build/words.json`, or `<P>/glossary.json` into context — inspect `<P>/storyboard.md`, `skill_ops.py --status <P> --compact`, and `<P>/build/contact_sheet_final.jpg`.
 7. **Clickable Multiple-Choice Cards for All User Input:** For **every** user input step (Stage 1 intake, Gate 1 pick, Gate 2 approval/edits, Stage 6 next action, or any choice), use the host's interactive multiple-choice card UI (e.g., `ask_question`):
    - **One requirement per tab** (e.g., separate tabs for Duration, Aspect Ratio `16:9`/`9:16`/`1:1`, Resolution, Scene Type, etc.; never bundle unrelated parameters into one tab).
    - **Always list `(Recommended)` first** on every tab.
@@ -65,7 +65,7 @@ Composable modifiers: `--json` (machine-readable output), `--dry-run` (preview w
 
 ## Stage 0 · Silent Preflight
 
-Run `python3 <skill>/scripts/skill_ops.py --doctor --json` silently once per machine. Surface a 1-line warning **only** if a required tool is missing or CPU fallback affects a heavy (>3 min) Blender/3D or 4K request.
+Run `python3 <skill>/scripts/skill_ops.py --doctor --compact --json` silently once per machine. Surface a 1-line warning **only** if a required tool is missing or CPU fallback affects a heavy (>3 min) Blender/3D or 4K request.
 
 ## Stage 1 · Capture Provided & Ask Remaining Requirements *(Skip Only if All 9 Given)*
 
@@ -94,7 +94,7 @@ Read `references/storyboard_and_review.md`, `references/audio_and_subtitles.md`,
      --scene-style "<scene_type>" --aspect <16:9|9:16|1:1> --resolution <720p|1080p|4k> \
      --fps <30|60> --duration <sec> --sound <sound_mode> --bg-music <none|ambient_bed|custom> \
      --sfx <none|visual_only|subtle_clinical|custom> --subtitles <sub_mode> \
-     --specialty <specialty> --brand <brand_kit> [--reference-file <path>] [--engines ...]
+     --specialty <specialty> --brand <brand_kit> [--reference-file <path>] [--music-file <path>] [--sfx-file <path>] [--engines ...]
    ```
 2. **Stage User References, Script & Draft Timing:** Register attached graphics/3D models/clips via `asset_fetch.py --source register` (or `--reference-file`), finalize `<P>/script.txt` + `<P>/clinical_facts.md`, build glossary (`clinical_glossary.py build <P>`), and run `audio_pipeline.py <P>` (`--audio <file>` if uploaded, or `--estimate-only` for silent/deferred TTS).
 3. **Plan Clip Scenes & Preview Gate 2:** Write `<P>/storyboard.json` anchored to user references and pacing/density targets (`130–165 WPM`, `<= 18` on-screen words, `<= 4` callouts/scene). Run `render_orchestrator.py <P> --preview` and `storyboard_build.py <P>`. Present the **Gate 2 Review Card** (summary strip, compact scene table, Clinical Fact Diff, `storyboard_viewer.html` copied to artifacts) and immediately open a **1-tab clickable approval card** (`(Recommended) Approve storyboard & start rendering` first, edit/regenerate choices, custom write-in last).

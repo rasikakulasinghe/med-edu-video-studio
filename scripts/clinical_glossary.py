@@ -33,27 +33,69 @@ CONFLICTING_PREFIX_GROUPS: tuple[tuple[str, ...], ...] = (
     ("endo", "epi", "peri", "myo"),
     ("intra", "extra", "inter"),
     ("pre", "post"),
-    ("ab", "ad"),
-    ("af", "ef"),
-    ("in", "ex"),
     ("iso", "aniso"),
     ("homo", "hetero"),
     ("cis", "trans"),
     ("anti", "pro"),
     ("oligo", "poly"),
     ("eu", "dys"),
+    ("vasoconstrict", "vasodilat"),
 )
+
+# Short 2-letter anatomical/physiological opposite prefixes (blocked when stems match)
+_SHORT_OPPOSING_PREFIXES: tuple[tuple[str, str], ...] = (
+    ("ab", "ad"),
+    ("af", "ef"),
+    ("in", "ex"),
+)
+
+# Explicit whole-word clinical antonym pairs that must NEVER be fuzzy-swapped.
+CONFLICTING_ANTONYM_PAIRS: tuple[tuple[str, str], ...] = (
+    ("systolic", "diastolic"),
+    ("systole", "diastole"),
+    ("anterior", "posterior"),
+    ("medial", "lateral"),
+    ("proximal", "distal"),
+    ("superior", "inferior"),
+    ("dorsal", "ventral"),
+    ("agonist", "antagonist"),
+    ("benign", "malignant"),
+    ("acute", "chronic"),
+    ("aerobic", "anaerobic"),
+    ("ischemic", "hemorrhagic"),
+    ("afferent", "efferent"),
+    ("abduction", "adduction"),
+    ("left", "right"),
+)
+
+# High-yield 2-letter clinical/statistical acronyms eligible for script extraction
+_TWO_LETTER_CLINICAL_ACRONYMS = {
+    "MI", "AS", "AF", "HF", "PE", "BP", "HR", "CT", "IV", "IM", "SC",
+    "LV", "RV", "LA", "RA", "PA", "PR", "QT", "ST", "OR", "CI", "SD", "SE", "RR",
+}
 
 # Common valid inflectional/derivational endings that indicate a distinct grammatical form, not a typo.
 _INFLECTION_ENDINGS = ("ic", "al", "ous", "ed", "ing", "es", "s", "ia", "is", "y", "ies")
 
 
 def _conflicts_by_clinical_prefix(word_low: str, cand_low: str) -> bool:
+    for a, b in CONFLICTING_ANTONYM_PAIRS:
+        if (word_low.startswith(a) and cand_low.startswith(b)) or (
+            word_low.startswith(b) and cand_low.startswith(a)
+        ):
+            return True
     for group in CONFLICTING_PREFIX_GROUPS:
         w_pref = next((p for p in group if word_low.startswith(p)), None)
         c_pref = next((p for p in group if cand_low.startswith(p)), None)
         if w_pref and c_pref and w_pref != c_pref:
             return True
+    for p1, p2 in _SHORT_OPPOSING_PREFIXES:
+        if word_low.startswith(p1) and cand_low.startswith(p2):
+            if difflib.SequenceMatcher(None, word_low[len(p1) :], cand_low[len(p2) :]).ratio() >= 0.75:
+                return True
+        if word_low.startswith(p2) and cand_low.startswith(p1):
+            if difflib.SequenceMatcher(None, word_low[len(p2) :], cand_low[len(p1) :]).ratio() >= 0.75:
+                return True
     return False
 
 
@@ -91,6 +133,10 @@ def _is_inflection_variant(word_low: str, cand_low: str) -> bool:
 def extract_medical_candidates(text: str) -> list[str]:
     """Extract likely medical/anatomical/pharmacological terms from a script."""
     candidates: set[str] = set()
+    # 2-letter high-yield clinical acronyms (MI, AF, CT, IV, etc.)
+    for tok in re.findall(r"\b[A-Z]{2}\b", text):
+        if tok in _TWO_LETTER_CLINICAL_ACRONYMS:
+            candidates.add(tok)
     # Acronyms like HFrEF, STEMI, CYP3A4, IL-6, ACE2, NMDA
     for tok in re.findall(r"\b[A-Z][A-Za-z0-9-]{2,}\b", text):
         if any(ch.isupper() for ch in tok[1:]) or any(ch.isdigit() for ch in tok) or "-" in tok:
@@ -147,22 +193,54 @@ def cmd_build(args: argparse.Namespace) -> int:
 
 
 def correct_text_with_glossary(text: str, terms: list[str], cutoff: float = 0.88) -> tuple[str, list[tuple[str, str]]]:
-    """Clinically safe glossary lock: exact acronym casing (>=3 chars) + guarded fuzzy typo fix (>=7 chars)."""
+    """Clinically safe glossary lock: multi-word canonical phrases + acronym casing + guarded fuzzy typo fix."""
     exact_cased: dict[str, str] = {}
     fuzzy_by_len: dict[int, list[str]] = {}
     single_fuzzy: dict[str, str] = {}
+    multi_word_terms: list[str] = []
 
     for t in terms:
-        if " " in t:
+        t_clean = t.strip()
+        if not t_clean:
             continue
-        low = t.lower()
-        if len(t) >= 3 and (any(c.isupper() for c in t) or any(c.isdigit() for c in t)):
-            exact_cased[low] = t
-        if len(t) >= 7:
-            single_fuzzy[low] = t
+        if " " in t_clean:
+            multi_word_terms.append(t_clean)
+            continue
+        low = t_clean.lower()
+        if (len(t_clean) >= 3 and (any(c.isupper() for c in t_clean) or any(c.isdigit() for c in t_clean))) or (
+            t_clean in _TWO_LETTER_CLINICAL_ACRONYMS
+        ):
+            exact_cased[low] = t_clean
+        if len(t_clean) >= 7:
+            single_fuzzy[low] = t_clean
             fuzzy_by_len.setdefault(len(low), []).append(low)
 
     replacements: list[tuple[str, str]] = []
+    corrected = text
+
+    # 0. Multi-word clinical/anatomical phrase locking (longest phrases first)
+    if multi_word_terms:
+        multi_sorted = sorted(multi_word_terms, key=len, reverse=True)
+        multi_map = {re.sub(r"\s+", " ", p).lower(): p for p in multi_sorted}
+        # Only enforce exact casing on multi-word terms that have specific capitalization (e.g. Terminologia Anatomica, Circle of Willis, PAS stain)
+        cased_phrases = [p for p in multi_sorted if any(c.isupper() for c in p)]
+        if cased_phrases:
+            pat = re.compile(
+                r"\b(?:" + "|".join(re.escape(p).replace(r"\ ", r"\s+") for p in cased_phrases) + r")\b",
+                re.IGNORECASE,
+            )
+
+            def _replace_phrase(m: re.Match[str]) -> str:
+                found = m.group(0)
+                key = re.sub(r"\s+", " ", found).lower()
+                canonical = multi_map.get(key)
+                if canonical and canonical != found:
+                    replacements.append((found, canonical))
+                    return canonical
+                return found
+
+            corrected = pat.sub(_replace_phrase, corrected)
+
     fuzzy_cache: dict[str, str | None] = {}
 
     def _lookup_fuzzy(low: str) -> str | None:
@@ -172,7 +250,6 @@ def correct_text_with_glossary(text: str, terms: list[str], cutoff: float = 0.88
         lw = len(low)
         for length in range(max(7, lw - 2), lw + 3):
             candidates.extend(fuzzy_by_len.get(length, ()))
-        # Require matching first character to prevent unrelated cross-word swaps
         candidates = [c for c in candidates if c[0] == low[0]]
         eff_cutoff = max(cutoff, 0.89) if lw < 10 else cutoff
         best: str | None = None
@@ -194,6 +271,9 @@ def correct_text_with_glossary(text: str, terms: list[str], cutoff: float = 0.88
         # 1. Exact case lock for clinical acronyms / mixed-case terms (e.g. hfref -> HFrEF, cyp3a4 -> CYP3A4)
         if low in exact_cased:
             canonical = exact_cased[low]
+            # For 2-letter acronyms (MI, AF, CT), only lock if already all-caps or mixed-case to avoid common English words ("as", "or", "in", "pe")
+            if len(canonical) == 2 and word.islower():
+                return word
             if canonical != word:
                 replacements.append((word, canonical))
                 return canonical
@@ -212,7 +292,7 @@ def correct_text_with_glossary(text: str, terms: list[str], cutoff: float = 0.88
                 return fixed
         return word
 
-    corrected = re.sub(r"\b[A-Za-z][A-Za-z0-9-]{2,}\b", _replace, text)
+    corrected = re.sub(r"\b[A-Za-z][A-Za-z0-9-]{1,}\b", _replace, corrected)
     return corrected, replacements
 
 
