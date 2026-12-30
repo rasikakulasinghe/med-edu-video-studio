@@ -226,7 +226,7 @@ STATUS_FIELDS = frozenset({
 })
 SPOKEN_FIELDS = frozenset({"narration", "subtitle_text"})
 # Bump when the renderers change what an unchanged storyboard looks like, so old chunks are re-rendered.
-RENDER_REVISION = 3
+RENDER_REVISION = 4
 
 
 @functools.lru_cache(maxsize=512)
@@ -297,6 +297,10 @@ def scene_source_files(scene: dict[str, Any], base_dir: Path) -> dict[str, Path]
         if asset.is_file():
             for ref in mesh_companion_refs(asset):
                 out[f"companion:{ref}"] = asset.parent / ref
+    if scene.get("anatomy_model"):
+        # The review is part of the record, so a sign-off redraws the scene without its "not reviewed" mark.
+        folder = SKILL_ROOT / "assets" / "anatomy" / str(scene["anatomy_model"])
+        out["library_model"], out["library_record"] = folder / "model.glb", folder / "model.json"
     if scene.get("custom_scene_script"):
         out["script"] = _abs(scene["custom_scene_script"])
     else:

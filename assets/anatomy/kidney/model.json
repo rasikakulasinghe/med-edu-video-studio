@@ -1,0 +1,267 @@
+{
+ "id": "kidney",
+ "title": "Left kidney",
+ "file": "model.glb",
+ "units": "mm",
+ "source": {
+  "title": "HuBMAP CCF 3D Reference Object Library",
+  "version": "v1.2",
+  "url": "https://hubmapconsortium.github.io/ccf/pages/ccf-3d-reference-library.html",
+  "origin": "Visible Human Project (US National Library of Medicine), male donor"
+ },
+ "licence": {
+  "name": "CC BY 4.0",
+  "url": "https://creativecommons.org/licenses/by/4.0/"
+ },
+ "credit": "3D model: HuBMAP CCF Reference Library (Visible Human Project), CC BY 4.0, adapted",
+ "citation": "Browne K, et al. HuBMAP CCF 3D Reference Object Library.",
+ "sha256": "db5e961ef00f36e29724c764e259f3af480243b78f3eeead88bf87b68181bf41",
+ "changes": [
+  "Structures renamed to standard anatomical names and coloured by tissue; the source colours are not used.",
+  "Kidney, urinary tract and renal vessels of the same donor joined into one model.",
+  "The source has the names of the right and left renal artery exchanged (the one called right lies on the left side and enters this kidney). The artery that supplies this kidney is used and named correctly.",
+  "Openings of the pyramids and columns closed. Ureter cut 25 mm below the kidney.",
+  "Shown in its place in the body; in a section it is turned upright so that the cut follows its long axis through the hilum."
+ ],
+ "not_in_model": [
+  "Nephron",
+  "Segmental, interlobar and arcuate vessels",
+  "Adrenal gland",
+  "Perinephric fat",
+  "The last few millimetres of the renal vein (it ends just before the kidney)"
+ ],
+ "section": {
+  "axis": "z",
+  "through": [
+   63.43,
+   298.75,
+   -8.31
+  ],
+  "turn": [
+   43.5,
+   -40.8,
+   17.4
+  ]
+ },
+ "solids": [],
+ "review": {
+  "status": "not_reviewed",
+  "reviewer": null,
+  "date": null,
+  "sha256": null,
+  "notes": ""
+ },
+ "landmarks": {},
+ "either_side": {},
+ "structures": [
+  {
+   "name": "Renal cortex",
+   "synonyms": [
+    "Cortex",
+    "Cortex of kidney"
+   ]
+  },
+  {
+   "name": "Renal medulla",
+   "synonyms": [
+    "Medulla",
+    "Medulla of kidney"
+   ]
+  },
+  {
+   "name": "Renal pyramids",
+   "part_of": "Renal medulla",
+   "synonyms": [
+    "Renal pyramid"
+   ]
+  },
+  {
+   "name": "Renal papillae",
+   "part_of": "Renal medulla",
+   "synonyms": [
+    "Renal papilla"
+   ]
+  },
+  {
+   "name": "Major calyces",
+   "synonyms": [
+    "Major calyx"
+   ]
+  },
+  {
+   "name": "Minor calyces",
+   "synonyms": [
+    "Minor calyx"
+   ]
+  },
+  {
+   "name": "Renal capsule",
+   "synonyms": [
+    "Fibrous capsule of kidney"
+   ]
+  },
+  {
+   "name": "Outer cortex",
+   "part_of": "Renal cortex"
+  },
+  {
+   "name": "Renal columns",
+   "part_of": "Renal cortex",
+   "synonyms": [
+    "Renal column"
+   ]
+  },
+  {
+   "name": "Renal sinus",
+   "synonyms": [
+    "Hilum of kidney",
+    "Renal hilum",
+    "Hilum"
+   ]
+  },
+  {
+   "name": "Renal pyramid no. 1",
+   "part_of": "Renal pyramids"
+  },
+  {
+   "name": "Renal pyramid no. 2",
+   "part_of": "Renal pyramids"
+  },
+  {
+   "name": "Renal pyramid no. 3",
+   "part_of": "Renal pyramids"
+  },
+  {
+   "name": "Renal pyramid no. 4",
+   "part_of": "Renal pyramids"
+  },
+  {
+   "name": "Renal pyramid no. 5",
+   "part_of": "Renal pyramids"
+  },
+  {
+   "name": "Renal pyramid no. 6",
+   "part_of": "Renal pyramids"
+  },
+  {
+   "name": "Renal pyramid no. 7",
+   "part_of": "Renal pyramids"
+  },
+  {
+   "name": "Renal pyramid no. 8",
+   "part_of": "Renal pyramids"
+  },
+  {
+   "name": "Renal pyramid no. 9",
+   "part_of": "Renal pyramids"
+  },
+  {
+   "name": "Renal papilla no. 1",
+   "part_of": "Renal papillae"
+  },
+  {
+   "name": "Renal papilla no. 2",
+   "part_of": "Renal papillae"
+  },
+  {
+   "name": "Renal papilla no. 3",
+   "part_of": "Renal papillae"
+  },
+  {
+   "name": "Renal papilla no. 4",
+   "part_of": "Renal papillae"
+  },
+  {
+   "name": "Renal papilla no. 5",
+   "part_of": "Renal papillae"
+  },
+  {
+   "name": "Renal papilla no. 6",
+   "part_of": "Renal papillae"
+  },
+  {
+   "name": "Renal papilla no. 7",
+   "part_of": "Renal papillae"
+  },
+  {
+   "name": "Renal papilla no. 8",
+   "part_of": "Renal papillae"
+  },
+  {
+   "name": "Renal papilla no. 9",
+   "part_of": "Renal papillae"
+  },
+  {
+   "name": "Minor calyx no. 1",
+   "part_of": "Minor calyces"
+  },
+  {
+   "name": "Minor calyx no. 2",
+   "part_of": "Minor calyces"
+  },
+  {
+   "name": "Minor calyx no. 3",
+   "part_of": "Minor calyces"
+  },
+  {
+   "name": "Minor calyx no. 4",
+   "part_of": "Minor calyces"
+  },
+  {
+   "name": "Minor calyx no. 5",
+   "part_of": "Minor calyces"
+  },
+  {
+   "name": "Minor calyx no. 6",
+   "part_of": "Minor calyces"
+  },
+  {
+   "name": "Minor calyx no. 7",
+   "part_of": "Minor calyces"
+  },
+  {
+   "name": "Minor calyx no. 8",
+   "part_of": "Minor calyces"
+  },
+  {
+   "name": "Minor calyx no. 9",
+   "part_of": "Minor calyces"
+  },
+  {
+   "name": "Major calyx no. 1",
+   "part_of": "Major calyces"
+  },
+  {
+   "name": "Major calyx no. 2",
+   "part_of": "Major calyces"
+  },
+  {
+   "name": "Major calyx no. 3",
+   "part_of": "Major calyces"
+  },
+  {
+   "name": "Renal pelvis",
+   "synonyms": [
+    "Pelvis of kidney"
+   ]
+  },
+  {
+   "name": "Ureter",
+   "synonyms": [
+    "Left ureter"
+   ]
+  },
+  {
+   "name": "Renal artery",
+   "synonyms": [
+    "Left renal artery"
+   ]
+  },
+  {
+   "name": "Renal vein",
+   "synonyms": [
+    "Left renal vein"
+   ]
+  }
+ ]
+}

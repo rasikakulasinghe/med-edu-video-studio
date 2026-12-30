@@ -1,0 +1,673 @@
+{
+ "id": "lungs",
+ "title": "Lungs and bronchial tree",
+ "file": "model.glb",
+ "units": "mm",
+ "source": {
+  "title": "HuBMAP CCF 3D Reference Object Library",
+  "version": "v1.2",
+  "url": "https://hubmapconsortium.github.io/ccf/pages/ccf-3d-reference-library.html",
+  "origin": "Visible Human Project (US National Library of Medicine), female donor"
+ },
+ "licence": {
+  "name": "CC BY 4.0",
+  "url": "https://creativecommons.org/licenses/by/4.0/"
+ },
+ "credit": "3D model: HuBMAP CCF Reference Library (Visible Human Project), CC BY 4.0, adapted",
+ "citation": "Browne K, et al. HuBMAP CCF 3D Reference Object Library.",
+ "sha256": "190434d30f63c4eec875c11b5a7b483ba4de322c89afbb77dd37b1d276e585a6",
+ "changes": [
+  "Structures renamed to standard anatomical names and coloured by tissue; the source colours are not used.",
+  "Segments grouped into lobes; central pulmonary vessels of the same donor added.",
+  "Larynx and the part of the trachea above its first ring left out.",
+  "Bronchi and vessels simplified; the surface of the lungs is unchanged."
+ ],
+ "not_in_model": [
+  "Pleura",
+  "Bronchioles and alveoli",
+  "Pulmonary vessels inside the lungs",
+  "Diaphragm"
+ ],
+ "section": {
+  "axis": "z",
+  "through": [
+   -7.99,
+   526.26,
+   -81.17
+  ]
+ },
+ "solids": [
+  "Upper lobe of right lung",
+  "Middle lobe of right lung",
+  "Lower lobe of right lung",
+  "Upper lobe of left lung",
+  "Lower lobe of left lung"
+ ],
+ "review": {
+  "status": "not_reviewed",
+  "reviewer": null,
+  "date": null,
+  "sha256": null,
+  "notes": ""
+ },
+ "landmarks": {
+  "Horizontal fissure": [
+   -60.67,
+   455.79,
+   -10.8,
+   0.12
+  ],
+  "Oblique fissure of right lung": [
+   -104.82,
+   421.68,
+   -19.76,
+   0.12
+  ],
+  "Oblique fissure of left lung": [
+   101.05,
+   440.77,
+   -39.39,
+   0.12
+  ],
+  "Apex of right lung": [
+   -55.14,
+   587.37,
+   -87.53
+  ],
+  "Apex of left lung": [
+   38.2,
+   590.11,
+   -87.92
+  ]
+ },
+ "either_side": {
+  "Lung": [
+   "Left lung",
+   "Right lung"
+  ],
+  "Bronchial tree": [
+   "Left bronchial tree",
+   "Right bronchial tree"
+  ],
+  "Apical bronchopulmonary segment": [
+   "Left apical bronchopulmonary segment",
+   "Right apical bronchopulmonary segment"
+  ],
+  "Apical segment": [
+   "Left apical bronchopulmonary segment",
+   "Right apical bronchopulmonary segment"
+  ],
+  "Posterior bronchopulmonary segment": [
+   "Left posterior bronchopulmonary segment",
+   "Right posterior bronchopulmonary segment"
+  ],
+  "Posterior segment": [
+   "Left posterior bronchopulmonary segment",
+   "Right posterior bronchopulmonary segment"
+  ],
+  "Anterior bronchopulmonary segment": [
+   "Left anterior bronchopulmonary segment",
+   "Right anterior bronchopulmonary segment"
+  ],
+  "Anterior segment": [
+   "Left anterior bronchopulmonary segment",
+   "Right anterior bronchopulmonary segment"
+  ],
+  "Superior bronchopulmonary segment": [
+   "Left superior bronchopulmonary segment",
+   "Right superior bronchopulmonary segment"
+  ],
+  "Superior segment": [
+   "Left superior bronchopulmonary segment",
+   "Right superior bronchopulmonary segment"
+  ],
+  "Medial basal bronchopulmonary segment": [
+   "Left medial basal bronchopulmonary segment",
+   "Right medial basal bronchopulmonary segment"
+  ],
+  "Medial basal segment": [
+   "Left medial basal bronchopulmonary segment",
+   "Right medial basal bronchopulmonary segment"
+  ],
+  "Anterior basal bronchopulmonary segment": [
+   "Left anterior basal bronchopulmonary segment",
+   "Right anterior basal bronchopulmonary segment"
+  ],
+  "Anterior basal segment": [
+   "Left anterior basal bronchopulmonary segment",
+   "Right anterior basal bronchopulmonary segment"
+  ],
+  "Lateral basal bronchopulmonary segment": [
+   "Left lateral basal bronchopulmonary segment",
+   "Right lateral basal bronchopulmonary segment"
+  ],
+  "Lateral basal segment": [
+   "Left lateral basal bronchopulmonary segment",
+   "Right lateral basal bronchopulmonary segment"
+  ],
+  "Posterior basal bronchopulmonary segment": [
+   "Left posterior basal bronchopulmonary segment",
+   "Right posterior basal bronchopulmonary segment"
+  ],
+  "Posterior basal segment": [
+   "Left posterior basal bronchopulmonary segment",
+   "Right posterior basal bronchopulmonary segment"
+  ],
+  "Main bronchus": [
+   "Left main bronchus",
+   "Right main bronchus"
+  ],
+  "Principal bronchus": [
+   "Left main bronchus",
+   "Right main bronchus"
+  ],
+  "Superior lobar bronchus": [
+   "Left superior lobar bronchus",
+   "Right superior lobar bronchus"
+  ],
+  "Upper lobe bronchus": [
+   "Left superior lobar bronchus",
+   "Right superior lobar bronchus"
+  ],
+  "Inferior lobar bronchus": [
+   "Left inferior lobar bronchus",
+   "Right inferior lobar bronchus"
+  ],
+  "Lower lobe bronchus": [
+   "Left inferior lobar bronchus",
+   "Right inferior lobar bronchus"
+  ],
+  "Anterior basal segmental bronchus": [
+   "Left anterior basal segmental bronchus",
+   "Right anterior basal segmental bronchus"
+  ],
+  "Apical segmental bronchus": [
+   "Left apical segmental bronchus",
+   "Right apical segmental bronchus"
+  ],
+  "Posterior basal segmental bronchus": [
+   "Left posterior basal segmental bronchus",
+   "Right posterior basal segmental bronchus"
+  ],
+  "Medial basal segmental bronchus": [
+   "Left medial basal segmental bronchus",
+   "Right medial basal segmental bronchus"
+  ],
+  "Superior segmental bronchus": [
+   "Left superior segmental bronchus",
+   "Right superior segmental bronchus"
+  ],
+  "Anterior segmental bronchus": [
+   "Left anterior segmental bronchus",
+   "Right anterior segmental bronchus"
+  ],
+  "Posterior segmental bronchus": [
+   "Left posterior segmental bronchus",
+   "Right posterior segmental bronchus"
+  ],
+  "Lateral basal segmental bronchus": [
+   "Left lateral basal segmental bronchus",
+   "Right lateral basal segmental bronchus"
+  ],
+  "Pulmonary artery": [
+   "Left pulmonary artery",
+   "Right pulmonary artery"
+  ],
+  "Superior pulmonary vein": [
+   "Left superior pulmonary vein",
+   "Right superior pulmonary vein"
+  ],
+  "Inferior pulmonary vein": [
+   "Left inferior pulmonary vein",
+   "Right inferior pulmonary vein"
+  ]
+ },
+ "structures": [
+  {
+   "name": "Right lung",
+   "fma": "FMA7309"
+  },
+  {
+   "name": "Left lung",
+   "fma": "FMA7310"
+  },
+  {
+   "name": "Upper lobe of right lung",
+   "part_of": "Right lung",
+   "fma": "FMA7333",
+   "synonyms": [
+    "Right upper lobe",
+    "Superior lobe of right lung",
+    "RUL"
+   ]
+  },
+  {
+   "name": "Middle lobe of right lung",
+   "part_of": "Right lung",
+   "synonyms": [
+    "Right middle lobe",
+    "Middle lobe",
+    "RML"
+   ]
+  },
+  {
+   "name": "Lower lobe of right lung",
+   "part_of": "Right lung",
+   "fma": "FMA7337",
+   "synonyms": [
+    "Right lower lobe",
+    "Inferior lobe of right lung",
+    "RLL"
+   ]
+  },
+  {
+   "name": "Upper lobe of left lung",
+   "part_of": "Left lung",
+   "fma": "FMA7370",
+   "synonyms": [
+    "Left upper lobe",
+    "Superior lobe of left lung",
+    "LUL"
+   ]
+  },
+  {
+   "name": "Lower lobe of left lung",
+   "part_of": "Left lung",
+   "fma": "FMA7371",
+   "synonyms": [
+    "Left lower lobe",
+    "Inferior lobe of left lung",
+    "LLL"
+   ]
+  },
+  {
+   "name": "Lingula of left lung",
+   "part_of": "Upper lobe of left lung",
+   "synonyms": [
+    "Lingula"
+   ]
+  },
+  {
+   "name": "Tracheobronchial tree",
+   "fma": "FMA7393",
+   "synonyms": [
+    "Bronchial tree",
+    "Airways"
+   ]
+  },
+  {
+   "name": "Right bronchial tree",
+   "part_of": "Tracheobronchial tree",
+   "fma": "FMA26661"
+  },
+  {
+   "name": "Left bronchial tree",
+   "part_of": "Tracheobronchial tree",
+   "fma": "FMA26662"
+  },
+  {
+   "name": "Trachea",
+   "part_of": "Tracheobronchial tree",
+   "fma": "FMA7394"
+  },
+  {
+   "name": "Pulmonary arteries",
+   "synonyms": [
+    "Pulmonary artery"
+   ]
+  },
+  {
+   "name": "Pulmonary veins",
+   "synonyms": [
+    "Pulmonary vein"
+   ]
+  },
+  {
+   "name": "Right apical bronchopulmonary segment",
+   "part_of": "Upper lobe of right lung",
+   "fma": "FMA7338",
+   "synonyms": [
+    "Right apical segment"
+   ]
+  },
+  {
+   "name": "Right posterior bronchopulmonary segment",
+   "part_of": "Upper lobe of right lung",
+   "fma": "FMA7339",
+   "synonyms": [
+    "Right posterior segment"
+   ]
+  },
+  {
+   "name": "Right anterior bronchopulmonary segment",
+   "part_of": "Upper lobe of right lung",
+   "fma": "FMA7359",
+   "synonyms": [
+    "Right anterior segment"
+   ]
+  },
+  {
+   "name": "Right medial bronchopulmonary segment",
+   "part_of": "Middle lobe of right lung",
+   "synonyms": [
+    "Right medial segment"
+   ]
+  },
+  {
+   "name": "Right lateral bronchopulmonary segment",
+   "part_of": "Middle lobe of right lung",
+   "synonyms": [
+    "Right lateral segment"
+   ]
+  },
+  {
+   "name": "Right superior bronchopulmonary segment",
+   "part_of": "Lower lobe of right lung",
+   "fma": "FMA7366",
+   "synonyms": [
+    "Right superior segment"
+   ]
+  },
+  {
+   "name": "Right medial basal bronchopulmonary segment",
+   "part_of": "Lower lobe of right lung",
+   "fma": "FMA7365",
+   "synonyms": [
+    "Right medial basal segment"
+   ]
+  },
+  {
+   "name": "Right anterior basal bronchopulmonary segment",
+   "part_of": "Lower lobe of right lung",
+   "fma": "FMA7364",
+   "synonyms": [
+    "Right anterior basal segment"
+   ]
+  },
+  {
+   "name": "Right lateral basal bronchopulmonary segment",
+   "part_of": "Lower lobe of right lung",
+   "fma": "FMA7363",
+   "synonyms": [
+    "Right lateral basal segment"
+   ]
+  },
+  {
+   "name": "Right posterior basal bronchopulmonary segment",
+   "part_of": "Lower lobe of right lung",
+   "fma": "FMA7362",
+   "synonyms": [
+    "Right posterior basal segment"
+   ]
+  },
+  {
+   "name": "Left apical bronchopulmonary segment",
+   "part_of": "Upper lobe of left lung",
+   "fma": "FMA7385",
+   "synonyms": [
+    "Left apical segment"
+   ]
+  },
+  {
+   "name": "Left posterior bronchopulmonary segment",
+   "part_of": "Upper lobe of left lung",
+   "fma": "FMA7386",
+   "synonyms": [
+    "Left posterior segment"
+   ]
+  },
+  {
+   "name": "Left anterior bronchopulmonary segment",
+   "part_of": "Upper lobe of left lung",
+   "fma": "FMA7373",
+   "synonyms": [
+    "Left anterior segment"
+   ]
+  },
+  {
+   "name": "Superior lingular bronchopulmonary segment",
+   "part_of": "Lingula of left lung",
+   "fma": "FMA7374",
+   "synonyms": [
+    "Superior lingular segment"
+   ]
+  },
+  {
+   "name": "Inferior lingular bronchopulmonary segment",
+   "part_of": "Lingula of left lung",
+   "fma": "FMA7375",
+   "synonyms": [
+    "Inferior lingular segment"
+   ]
+  },
+  {
+   "name": "Left superior bronchopulmonary segment",
+   "part_of": "Lower lobe of left lung",
+   "fma": "FMA7376",
+   "synonyms": [
+    "Left superior segment"
+   ]
+  },
+  {
+   "name": "Left medial basal bronchopulmonary segment",
+   "part_of": "Lower lobe of left lung",
+   "fma": "FMA7377",
+   "synonyms": [
+    "Left medial basal segment"
+   ]
+  },
+  {
+   "name": "Left anterior basal bronchopulmonary segment",
+   "part_of": "Lower lobe of left lung",
+   "fma": "FMA7378",
+   "synonyms": [
+    "Left anterior basal segment"
+   ]
+  },
+  {
+   "name": "Left lateral basal bronchopulmonary segment",
+   "part_of": "Lower lobe of left lung",
+   "fma": "FMA7379",
+   "synonyms": [
+    "Left lateral basal segment"
+   ]
+  },
+  {
+   "name": "Left posterior basal bronchopulmonary segment",
+   "part_of": "Lower lobe of left lung",
+   "fma": "FMA7380",
+   "synonyms": [
+    "Left posterior basal segment"
+   ]
+  },
+  {
+   "name": "Wall of trachea",
+   "part_of": "Trachea"
+  },
+  {
+   "name": "Tracheal cartilages",
+   "part_of": "Trachea",
+   "synonyms": [
+    "Tracheal cartilage",
+    "Tracheal rings"
+   ]
+  },
+  {
+   "name": "Bronchial cartilages",
+   "part_of": "Tracheobronchial tree"
+  },
+  {
+   "name": "Carina of trachea",
+   "part_of": "Tracheobronchial tree",
+   "synonyms": [
+    "Carina"
+   ]
+  },
+  {
+   "name": "Left main bronchus",
+   "part_of": "Left bronchial tree",
+   "fma": "FMA7396",
+   "synonyms": [
+    "Left principal bronchus"
+   ]
+  },
+  {
+   "name": "Right main bronchus",
+   "part_of": "Right bronchial tree",
+   "fma": "FMA7395",
+   "synonyms": [
+    "Right principal bronchus"
+   ]
+  },
+  {
+   "name": "Left superior lobar bronchus",
+   "part_of": "Left bronchial tree",
+   "synonyms": [
+    "Left upper lobe bronchus"
+   ]
+  },
+  {
+   "name": "Left inferior lobar bronchus",
+   "part_of": "Left bronchial tree",
+   "synonyms": [
+    "Left lower lobe bronchus"
+   ]
+  },
+  {
+   "name": "Right superior lobar bronchus",
+   "part_of": "Right bronchial tree",
+   "synonyms": [
+    "Right upper lobe bronchus"
+   ]
+  },
+  {
+   "name": "Right middle lobar bronchus",
+   "part_of": "Right bronchial tree",
+   "synonyms": [
+    "Right middle lobe bronchus"
+   ]
+  },
+  {
+   "name": "Right inferior lobar bronchus",
+   "part_of": "Right bronchial tree",
+   "synonyms": [
+    "Right lower lobe bronchus"
+   ]
+  },
+  {
+   "name": "Left anterior basal segmental bronchus",
+   "part_of": "Left bronchial tree"
+  },
+  {
+   "name": "Left superior lingular segmental bronchus",
+   "part_of": "Left bronchial tree"
+  },
+  {
+   "name": "Left apical segmental bronchus",
+   "part_of": "Left bronchial tree"
+  },
+  {
+   "name": "Left posterior basal segmental bronchus",
+   "part_of": "Left bronchial tree"
+  },
+  {
+   "name": "Left medial basal segmental bronchus",
+   "part_of": "Left bronchial tree"
+  },
+  {
+   "name": "Left superior segmental bronchus",
+   "part_of": "Left bronchial tree"
+  },
+  {
+   "name": "Left anterior segmental bronchus",
+   "part_of": "Left bronchial tree"
+  },
+  {
+   "name": "Left posterior segmental bronchus",
+   "part_of": "Left bronchial tree"
+  },
+  {
+   "name": "Left lateral basal segmental bronchus",
+   "part_of": "Left bronchial tree"
+  },
+  {
+   "name": "Left inferior lingular segmental bronchus",
+   "part_of": "Left bronchial tree"
+  },
+  {
+   "name": "Right anterior basal segmental bronchus",
+   "part_of": "Right bronchial tree"
+  },
+  {
+   "name": "Right medial basal segmental bronchus",
+   "part_of": "Right bronchial tree"
+  },
+  {
+   "name": "Right apical segmental bronchus",
+   "part_of": "Right bronchial tree"
+  },
+  {
+   "name": "Right posterior basal segmental bronchus",
+   "part_of": "Right bronchial tree"
+  },
+  {
+   "name": "Right medial segmental bronchus",
+   "part_of": "Right bronchial tree"
+  },
+  {
+   "name": "Right lateral segmental bronchus",
+   "part_of": "Right bronchial tree"
+  },
+  {
+   "name": "Right anterior segmental bronchus",
+   "part_of": "Right bronchial tree"
+  },
+  {
+   "name": "Right lateral basal segmental bronchus",
+   "part_of": "Right bronchial tree"
+  },
+  {
+   "name": "Right superior segmental bronchus",
+   "part_of": "Right bronchial tree"
+  },
+  {
+   "name": "Right posterior segmental bronchus",
+   "part_of": "Right bronchial tree"
+  },
+  {
+   "name": "Pulmonary trunk",
+   "part_of": "Pulmonary arteries",
+   "fma": "FMA8612"
+  },
+  {
+   "name": "Left pulmonary artery",
+   "part_of": "Pulmonary arteries",
+   "fma": "FMA50873"
+  },
+  {
+   "name": "Right pulmonary artery",
+   "part_of": "Pulmonary arteries",
+   "fma": "FMA50872"
+  },
+  {
+   "name": "Left superior pulmonary vein",
+   "part_of": "Pulmonary veins",
+   "fma": "FMA49916"
+  },
+  {
+   "name": "Left inferior pulmonary vein",
+   "part_of": "Pulmonary veins",
+   "fma": "FMA49913"
+  },
+  {
+   "name": "Right superior pulmonary vein",
+   "part_of": "Pulmonary veins",
+   "fma": "FMA49914"
+  },
+  {
+   "name": "Right inferior pulmonary vein",
+   "part_of": "Pulmonary veins",
+   "fma": "FMA49911"
+  }
+ ]
+}

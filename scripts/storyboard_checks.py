@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from anatomy_library import closest, is_reviewed, load_model, lookup, model_names, plain
 from common import (
     VOICE_MODES,
     callout_text,
@@ -155,6 +156,33 @@ def _graphic_strings(node: Any) -> list[str]:
     return []
 
 
+def _check_library(sc: dict[str, Any], library: dict[str, Any], errors: list[str], warnings: list[str]) -> None:
+    """Names are checked against the model's own list, so a wrong label is found before anything is drawn."""
+    names = lookup(library)
+
+    def missing(name: str) -> str:
+        near = closest(library, name)
+        return f"the {library['id']} model has no '{name}'" + (f"; similar: {', '.join(near)}." if near else ".")
+
+    for c in sc.get("callouts") or []:
+        anchor = c.get("anchor") if isinstance(c, dict) else None
+        text = callout_text(c)
+        if isinstance(anchor, str) and anchor and plain(anchor) not in names:
+            errors.append(missing(anchor))
+        elif not anchor and not any(plain(t) in names for t in (text, re.sub(r"\(.*?\)", "", text), text.split(":")[0])):
+            warnings.append(f"label '{text}' gets no pointer: {missing(text)}")
+    for key in ("hide_structures", "see_through_structures"):
+        wanted = sc.get(key) or []
+        if not isinstance(wanted, list):
+            errors.append(f"{key} must be a list of names.")
+            continue
+        errors += [f"{key}: {missing(str(n))}" for n in wanted if plain(n) not in names or plain(n) in map(plain, library["landmarks"])]
+    if (sc.get("model_units") or "mm") != "mm":
+        errors.append("library models are in mm; leave model_units out.")
+    if not is_reviewed(library):
+        warnings.append(f"the {library['id']} model is not yet signed off by a clinician; the video says so on screen.")
+
+
 def _check_3d(sc: dict[str, Any], project: dict[str, Any], project_dir: Path, errors: list[str], warnings: list[str]) -> None:
     engines = scene_engines(sc, project)
     unknown = [e for e in engines if e not in ENGINES_3D]
@@ -185,6 +213,14 @@ def _check_3d(sc: dict[str, Any], project: dict[str, Any], project_dir: Path, er
         errors.append(f"custom_scene_script {raw_script} does not exist.")
     has_script = bool((three and script_js) or ("blender_bpy" in engines and script_py))
     preset = sc.get("anatomy_preset")
+    model = sc.get("anatomy_model")
+    library = load_model(model)
+    if model and library is None:
+        errors.append(f"the library has no '{model}' model; choose from {', '.join(model_names())}, or use anatomy_preset or asset_path.")
+    elif model and (asset is not None or preset or has_script or raw_script):
+        errors.append("name one model only: anatomy_model, anatomy_preset, asset_path or a scene script.")
+    elif model and not three:
+        errors.append("library models are drawn by Three.js; use open_mesh_threejs.")
     if preset in RETIRED_PRESETS:
         errors.append(RETIRED_PRESETS[preset])
     elif preset and preset not in ORGAN_PRESETS:
@@ -192,11 +228,14 @@ def _check_3d(sc: dict[str, Any], project: dict[str, Any], project_dir: Path, er
     if asset is None and not has_script and not raw_script:
         if not three:
             errors.append("Blender has no built-in organs: give asset_path (a model) or scenes/<ID>.py.")
-        elif not preset:
+        elif not preset and not model:
             errors.append(
-                f"no model is named. Set anatomy_preset ({', '.join(ORGAN_PRESETS)}) or asset_path; the organ is never guessed from the text."
+                f"no model is named. Set anatomy_model ({', '.join(model_names())}), anatomy_preset ({', '.join(ORGAN_PRESETS)}) "
+                "or asset_path; the organ is never guessed from the text."
             )
-    uses_preset = not has_mesh and not has_script and asset is None
+    uses_preset = not has_mesh and not has_script and asset is None and not model
+    if library is not None:
+        _check_library(sc, library, errors, warnings)
 
     motion = str(sc.get("motion") or "orbit")
     if motion == "pulse" and not (uses_preset and preset in {"heart", "vessel"}):
@@ -230,7 +269,7 @@ def _check_3d(sc: dict[str, Any], project: dict[str, Any], project_dir: Path, er
         match = SCALE_RE.match(str(bar))
         if match and uses_preset:
             errors.append("the built-in models have no real size, so a measured scale_bar would be false. Remove it.")
-        elif match and sc.get("model_units") not in MODEL_UNITS:
+        elif match and library is None and sc.get("model_units") not in MODEL_UNITS:
             errors.append(f"scale_bar '{bar}' needs model_units (mm, cm, m, um or nm) so that its length can be measured from the model.")
         elif match and "blender_bpy" in engines and sc.get("engine_override") == "blender_bpy":
             errors.append("measured scale bars are drawn by the Three.js engine only; use open_mesh_threejs or remove scale_bar.")

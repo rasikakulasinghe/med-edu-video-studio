@@ -7,6 +7,7 @@ import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { OBJLoader } from "three/addons/loaders/OBJLoader.js";
 import { MTLLoader } from "three/addons/loaders/MTLLoader.js";
 import { PRESETS, tissue } from "./presets.mjs";
+import { Section } from "./section.mjs";
 
 const RAD = Math.PI / 180, FOV = 32, SVG = "http://www.w3.org/2000/svg";
 const scene = new THREE.Scene();
@@ -120,12 +121,21 @@ function setUpCutaway(cutaway) {
   clipPlane.normal[axis] = -sign;
   const box = new THREE.Box3().setFromObject(root);
   const edge = (sign > 0 ? box.max[axis] : -box.min[axis]) * 1 + 0.02;
-  const end = sign * (typeof cutaway.end === "number" ? cutaway.end : 0);
+  // A library model names a point that its usual section passes through.
+  let usual = 0;
+  const own = S.cfg.library?.section;
+  if (own?.axis === axis) {
+    const p = new THREE.Vector3(...own.through);
+    if (own.mirror) p[axis] *= sign; // the other half is kept when it is seen from the other side
+    usual = S.model.localToWorld(p)[axis];
+  }
+  const end = sign * (typeof cutaway.end === "number" ? cutaway.end : usual);
   const start = Math.min(edge, sign > 0 && typeof cutaway.start === "number" ? cutaway.start : edge);
   const targets = (Array.isArray(cutaway.target_meshes) ? cutaway.target_meshes : []).map(norm).filter(Boolean);
   S.cut = { start, end, axis, all: !targets.length };
   const chain = (n) => { const out = []; for (let o = n; o && o !== root; o = o.parent) out.push(norm(o.name)); return out; };
   let hit = 0;
+  const solids = [];
   const unseen = new Set(targets);
   for (const m of meshesOf(root)) {
     const names = chain(m), found = targets.filter((t) => names.some((n) => n.includes(t)));
@@ -137,10 +147,35 @@ function setUpCutaway(cutaway) {
     }
     if (targets.length && !found.length) continue;
     hit++;
+    if (S.cfg.meshUrl) { solids.push(m); continue; }
     m.material = Array.isArray(m.material) ? m.material.map(clipMaterial) : clipMaterial(m.material);
   }
   if (unseen.size) throw new Error(`cutaway.target_meshes not found in the model: ${[...unseen].join(", ")}. The model has: ${structureNames().join(", ")}.`);
   if (!hit) throw new Error("The cutaway does not touch any part of the model.");
+  if (!solids.length) return;
+  // Parts of a real model lie inside each other, so their cut faces are drawn in the plane itself.
+  const all = meshesOf(root), first = (m) => [m.material].flat()[0];
+  const left = new Set(solids.filter((m) => first(m).opacity >= 0.95)), parts = [];
+  const add = (meshes, id) => parts.push({ meshes, id, always: Boolean(S.cfg.library), color: first(meshes[0]).color.clone().lerp(new THREE.Color(0xffffff), 0.22) });
+  S.joined = [];
+  for (const name of S.cfg.library?.solids || []) {
+    // The parts of a lung lobe share one surface. The cut face belongs to the lobe, not to one of its segments.
+    const own = findMeshes(name).filter((m) => left.delete(m));
+    if (!own.length) continue;
+    S.joined.push(own);
+    add(own, all.length + S.joined.length);
+  }
+  left.forEach((m) => add([m], all.indexOf(m) + 1));
+  S.section = new Section(parts, axis, sign, Math.max(1024, Math.min(4096, Math.round(1.6 * Math.max(S.media.w, S.media.h)))));
+  const surfaces = new Set(S.section.unfilled); // an open surface has no inside: its back is painted instead
+  for (const m of solids) {
+    if (surfaces.has(m)) { m.material = Array.isArray(m.material) ? m.material.map(clipMaterial) : clipMaterial(m.material); continue; }
+    m.material = [m.material].flat().map((x) => { const c = x.clone(); c.clippingPlanes = [clipPlane]; if (!S.cfg.library) c.side = THREE.DoubleSide; return c; });
+    if (m.material.length === 1) m.material = m.material[0];
+  }
+  if (S.section.plane) scene.add(S.section.plane);
+  // Parts that are cut away as a whole are not drawn at all.
+  S.behind = solids.map((m) => [m, new THREE.Box3().setFromObject(m)]);
 }
 
 // --- Labels that point at structures ------------------------------------------------------------------------------
@@ -184,6 +219,10 @@ function resolve(name) {
   const key = norm(name);
   let hit = null;
   for (const [k, v] of Object.entries({ ...S.landmarks, ...S.alias })) if (norm(k) === key) hit = v;
+  if (Array.isArray(hit) && typeof hit[0] === "string") {
+    const several = [...new Set(hit.flatMap(findMeshes))];
+    return several.length ? { meshes: several } : null;
+  }
   if (Array.isArray(hit)) hit = keptPoint(key, hit);
   if (Array.isArray(hit)) return { point: S.model.localToWorld(new THREE.Vector3(...hit.slice(0, 3))), depth: hit[3] || 0 };
   const meshes = findMeshes(typeof hit === "string" ? hit : name);
@@ -216,6 +255,8 @@ function probe(solidOnly) {
   });
   const bg = scene.background;
   scene.background = null;
+  const face = S.section?.plane, faceMaterial = face?.material;
+  if (face) face.material = S.section.probe;
   renderer.setRenderTarget(probeTarget);
   renderer.setClearColor(0x000000, 0);
   renderer.clear();
@@ -223,6 +264,7 @@ function probe(solidOnly) {
   renderer.readRenderTargetPixels(probeTarget, 0, 0, w, h, probeData);
   renderer.setRenderTarget(null);
   scene.background = bg;
+  if (face) face.material = faceMaterial;
   kept.forEach(([m, mat, vis]) => { m.material = mat; m.visible = vis; });
   return { w, h, data: probeData, list };
 }
@@ -231,6 +273,7 @@ function anchorOnMesh(meshes) {
   for (const solidOnly of [true, false]) {
     const { w, h, data, list } = probe(solidOnly);
     const ids = new Set(meshes.map((m) => list.indexOf(m) + 1)), seen = [];
+    (S.joined || []).forEach((own, i) => own.every((m) => meshes.includes(m)) && ids.add(list.length + i + 1));
     for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) if (ids.has(data[4 * (y * w + x) + 3])) seen.push([x, y]);
     if (seen.length < 6) continue;
     // The visible pixel deepest inside the visible shape, so the pointer never sits on an edge.
@@ -248,7 +291,7 @@ function anchorOnMesh(meshes) {
       if (sc > score) { score = sc; best = [x, y]; }
     }
     const k = 4 * (best[1] * w + best[0]);
-    const mesh = list[Math.round(data[k + 3]) - 1];
+    const at = Math.round(data[k + 3]) - 1, mesh = list[at] || S.joined[at - list.length][0];
     return { mesh, local: mesh.worldToLocal(new THREE.Vector3(data[k], data[k + 1], data[k + 2])) };
   }
   // Not visible in this view: point to its middle; the line is then drawn dashed.
@@ -354,12 +397,14 @@ const el = (tag, attrs, parent) => {
   return n;
 };
 
-function drawMarks() {
+function drawMarks(frame) {
   const svg = document.getElementById("marks");
   svg.replaceChildren();
   const { x: mx, y: my, w: mw, h: mh } = S.media, k = Math.min(S.cfg.width, S.cfg.height) / 1080;
   if (S.labels.length) {
-    const { w, h, data } = probe(true);
+    // Asking what lies in front of a label costs as much as drawing the picture, so the answer is kept for a few frames.
+    const fresh = S.asked === undefined || Math.floor(frame / 5) !== S.asked, { w, h, data } = fresh ? probe(true) : {};
+    if (fresh) S.asked = Math.floor(frame / 5);
     for (const l of S.labels) {
       const p = l.mesh.localToWorld(l.local.clone()), n = p.clone().project(camera);
       if (!l.mesh.visible) continue;
@@ -367,10 +412,12 @@ function drawMarks() {
       if (S.cut?.all && l.mesh === S.model && clipPlane.distanceToPoint(p) < -0.16) continue; // a place that is cut away
       if (n.x < -1 || n.x > 1 || n.y < -1 || n.y > 1) continue;
       const tx = mx + ((n.x + 1) / 2) * mw, ty = my + ((1 - n.y) / 2) * mh;
-      const px = Math.min(w - 1, Math.floor(((n.x + 1) / 2) * w)), py = Math.min(h - 1, Math.floor(((n.y + 1) / 2) * h)), q = 4 * (py * w + px);
-      const front = data[q + 3] > 0 ? camera.position.distanceTo(new THREE.Vector3(data[q], data[q + 1], data[q + 2])) : Infinity;
-      const hidden = front < camera.position.distanceTo(p) - Math.max(0.03 * S.radius, l.depth || 0);
-      const b = l.box, beside = b.x0 >= mx + mw;
+      if (fresh) {
+        const px = Math.min(w - 1, Math.floor(((n.x + 1) / 2) * w)), py = Math.min(h - 1, Math.floor(((n.y + 1) / 2) * h)), q = 4 * (py * w + px);
+        const front = data[q + 3] > 0 ? camera.position.distanceTo(new THREE.Vector3(data[q], data[q + 1], data[q + 2])) : Infinity;
+        l.hidden = front < camera.position.distanceTo(p) - Math.max(0.03 * S.radius, l.depth || 0);
+      }
+      const hidden = l.hidden, b = l.box, beside = b.x0 >= mx + mw;
       const sx = beside ? b.x0 : (b.x0 + b.x1) / 2, sy = beside ? (b.y0 + b.y1) / 2 : b.y0;
       const dash = hidden ? { "stroke-dasharray": `${9 * k} ${7 * k}` } : {};
       for (const [stroke, width, op] of [["#000", 7, 0.6], [b.color, 3, 1]]) {
@@ -412,7 +459,28 @@ async function loadMesh(cfg) {
   return (await loader.loadAsync(cfg.meshUrl)).scene;
 }
 
+/** hide_structures are taken out of the model, so the camera moves closer to the rest; see_through_structures become glass. */
+function leaveOut(obj, cfg) {
+  const find = (name, field) => {
+    const alias = Object.entries(S.alias).find(([k]) => norm(k) === norm(name))?.[1];
+    const names = Array.isArray(alias) ? alias : [alias || name], out = new Set();
+    obj.traverse((n) => { if (n !== obj && n.name && names.some((x) => norm(x) === norm(n.name))) meshesOf(n).forEach((m) => out.add(m)); });
+    if (!out.size) throw new Error(`${field}: the model has no structure called "${name}".`);
+    return out;
+  };
+  for (const name of cfg.hide || []) find(name, "hide_structures").forEach((m) => m.removeFromParent());
+  if (!meshesOf(obj).length) throw new Error("hide_structures leaves nothing of the model.");
+  for (const name of cfg.seeThrough || []) find(name, "see_through_structures").forEach((m) => {
+    m.material = [m.material].flat()[0].clone();
+    Object.assign(m.material, { transparent: true, opacity: 0.22, depthWrite: false });
+    m.renderOrder = 2;
+  });
+}
+
 function clear() {
+  document.querySelectorAll(".chip").forEach((n) => n.remove());
+  if (S?.section?.plane) scene.remove(S.section.plane);
+  S?.section?.dispose();
   for (const child of [...root.children]) {
     meshesOf(child).forEach((m) => { m.geometry.dispose(); [m.material].flat().forEach((x) => x.dispose()); });
     root.remove(child);
@@ -458,6 +526,11 @@ window.loadAnatomyScene = async function (cfg) {
     if (cfg.meshUrl) {
       obj = await loadMesh(cfg);
       if (!meshesOf(obj).length) throw new Error("The 3D file loaded but has no surfaces in it.");
+      if (cfg.library) {
+        Object.assign(S, { landmarks: cfg.library.landmarks, alias: cfg.library.alias, cutAxis: cfg.library.section.axis });
+        meshesOf(obj).forEach((m) => { m.material = tissue(m.material.color.getHex(), { roughness: 0.5, doubleSide: m.material.side === THREE.DoubleSide }); });
+      }
+      leaveOut(obj, cfg);
     } else {
       const build = PRESETS[cfg.preset];
       if (!build) throw new Error(`There is no built-in model called "${cfg.preset}". Use one of: ${Object.keys(PRESETS).join(", ")}, or give a 3D file.`);
@@ -465,7 +538,8 @@ window.loadAnatomyScene = async function (cfg) {
       obj = p.group;
       Object.assign(S, { landmarks: p.landmarks, alias: p.alias, regions: p.regions || [], mirrored: p.mirrored, cutAxis: p.cutAxis, beat: p.beat });
     }
-    const r = cfg.modelRotation || [0, 0, 0];
+    const usual = cfg.library?.section, turned = cfg.cutaway?.enabled && usual?.turn && (cfg.cutaway.axis || usual.axis) === usual.axis;
+    const r = cfg.modelRotation || (turned ? usual.turn : [0, 0, 0]);
     obj.rotation.set(...r.map((d) => (Number(d) || 0) * RAD));
     S.model = obj;
     wrapper.add(obj);
@@ -513,6 +587,12 @@ function pose(frame, total) {
     // The section is complete at 60% of the scene and then stays, so there is time to look at it.
     const c = Math.min(1, t / 0.6), k = c * c * (3 - 2 * c);
     clipPlane.constant = S.cut.start + (S.cut.end - S.cut.start) * k;
+    S.section?.draw(-clipPlane.constant * clipPlane.normal[S.cut.axis]);
+    const corner = new THREE.Vector3();
+    for (const [m, b] of S.behind || []) {
+      corner.set(clipPlane.normal.x > 0 ? b.max.x : b.min.x, clipPlane.normal.y > 0 ? b.max.y : b.min.y, clipPlane.normal.z > 0 ? b.max.z : b.min.z);
+      m.visible = clipPlane.distanceToPoint(corner) > 0;
+    }
     for (const [m, c] of S.whole) m.visible = clipPlane.distanceToPoint(c) > -0.02 * S.radius;
   }
   if (S.motion === "pulse" && S.beat) S.beat(frame / S.fps, S.cfg.heartRateBpm || 72);
@@ -521,9 +601,14 @@ function pose(frame, total) {
   camera.updateMatrixWorld(true); // also needed before the first picture: labels are sorted then
 }
 
+/** Draws one frame. Returns false when it is the same picture as the one before. */
 window.seekFrame = function (frame, total) {
   pose(frame, total);
+  const now = S.update || S.motion === "pulse" ? null : [...camera.matrixWorld.elements, ...camera.projectionMatrix.elements, clipPlane.constant].join();
+  if (now && now === S.last) return false;
+  S.last = now;
   renderer.render(scene, camera);
-  drawMarks();
+  drawMarks(frame);
+  return true;
 };
 window.viewerReady = true;

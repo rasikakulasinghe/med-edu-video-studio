@@ -413,6 +413,35 @@
               "null"
             ]
           },
+          "anatomy_model": {
+            "description": "A real model from assets/anatomy.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "heart",
+              "kidney",
+              "liver",
+              "lungs",
+              "brain",
+              null
+            ]
+          },
+          "hide_structures": {
+            "description": "Structures left out of the picture; the camera then moves closer to the rest.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "see_through_structures": {
+            "description": "Structures drawn like glass, so that what lies inside them shows.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "anatomy_preset": {
             "type": [
               "string",

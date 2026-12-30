@@ -2,13 +2,27 @@
 
 | Engine (`video.engines_3d`, or `engine_override` per scene) | Use for |
 | :--- | :--- |
-| `open_mesh_threejs` | a real model: GLB, glTF or OBJ (STL is converted when registered) |
+| `open_mesh_threejs` | the bundled real models, or a file: GLB, glTF or OBJ (STL is converted when registered) |
 | `procedural_threejs` | the built-in organs, or your own `<P>/scenes/S01.mjs` |
 | `blender_bpy` | realistic light on a real model, or your own `<P>/scenes/S01.py`; slow without a graphics card, no pointer lines |
 
-**Name the model.** A scene needs `asset_path` or `anatomy_preset`; nothing is guessed from the title.
+**Name the model.** A scene needs one of `anatomy_model` (real, bundled), `asset_path` (the user's file) or `anatomy_preset` (schematic); nothing is guessed from the title.
 
-## Built-in organs
+## Real models
+
+Prefer these for anatomy. `anatomy_model`: `heart`, `kidney` (left), `liver` (with biliary tree, pancreas, duodenum), `lungs`, `brain`.
+
+- **Look names up, never guess:** `python3 <skill>/scripts/anatomy_library.py --find "cystic duct"` searches every model; `--show liver` lists its names, landmarks, source, and what is not in it (long for the brain, so prefer `--find`).
+- Labels accept a listed name, its other accepted names, or a landmark. For a structure present on both sides, say "left" or "right".
+- `hide_structures: ["Right lobe of liver"]` removes parts; `see_through_structures: [...]` makes them glass. A group name covers all its parts. Tell the viewer in the narration or a note that something was removed.
+- `cutaway` with `enabled` alone uses the model's usual section. Sections show true cut faces.
+- `scale_bar: "20 mm"` works without `model_units`. The size is that of one donor.
+- `motion: "pulse"` is refused: the models are still. Use the schematic `heart` for the beating heart.
+- The source credit is always drawn. "Model not yet reviewed by a clinician" is drawn until a clinician signs the model off. Never run `--sign-off` unless the reviewer told you so in their own words.
+
+Use a schematic organ below for a beating heart, chordae tendineae, cystic artery, hepatocystic triangle, circle of Willis, vessel wall, synapse or cell.
+
+## Schematic organs (`anatomy_preset`)
 
 Schematic, marked "not to scale" on screen, no measured scale bar. Names that labels can point to:
 
@@ -34,6 +48,6 @@ A callout whose text is one of these names points by itself. Otherwise give an `
 
 Axes for anchors, targets and cuts: +x patient's left, +y up, +z front; a model is fitted to a diagonal of 2 around 0.
 
-Real models: BodyParts3D, Z-Anatomy, NIH 3D, or the user's own segmentation. Check the licence, and register with `asset_fetch.py <P> --source register --kind meshes --file <file>` so that textures come along.
+Other models: BodyParts3D, NIH 3D, or the user's own segmentation. Check the licence, and register with `asset_fetch.py <P> --source register --kind meshes --file <file>` so that textures come along.
 
 Own script: export `buildCustomScene({ THREE, scene, rootGroup, config, clipPlane })` and return `{ model, landmarks, updateFrame(t, frame, total) }`; the camera fits itself. In Blender define `build_scene(bpy, bscene, project, scene)`; a camera or lights that you add are kept.

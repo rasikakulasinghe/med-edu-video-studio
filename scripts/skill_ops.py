@@ -24,6 +24,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from anatomy_library import is_reviewed, load_model, model_names
 from common import (
     BRANDS_DIR,
     GLOSSARIES_DIR,
@@ -91,7 +92,7 @@ STUDIO_PRESETS: dict[str, Any] = {
         },
     ],
     "3d_engines": [
-        {"id": "open_mesh_threejs", "description": "Open glTF/GLB anatomical meshes (BodyParts3D, Z-Anatomy, NIH 3D) in Three.js"},
+        {"id": "open_mesh_threejs", "description": "Real models in Three.js: the built-in library (anatomy_model) or your own GLB, glTF or OBJ"},
         {"id": "procedural_threejs", "description": "Built-in procedural Three.js WebGL anatomical organ presets"},
         {"id": "blender_bpy", "description": "Headless Blender Python photorealistic CGI (Cycles-CPU / EEVEE)"},
     ],
@@ -1377,7 +1378,7 @@ def cmd_glossaries(args: argparse.Namespace) -> int:
 # 12. --presets
 # ---------------------------------------------------------------------------
 def cmd_presets(args: argparse.Namespace) -> int:
-    payload = {"operation": "presets", **STUDIO_PRESETS}
+    payload = {"operation": "presets", **STUDIO_PRESETS, "anatomy_models": model_names()}
     lines = [
         "=== med-edu-video-studio Capabilities & Presets ===",
         "",
@@ -1389,6 +1390,12 @@ def cmd_presets(args: argparse.Namespace) -> int:
     lines.append("3D Anatomy Engines (combinable when mode=3d_anatomy):")
     for e in STUDIO_PRESETS["3d_engines"]:
         lines.append(f"  - {e['id']:<20} — {e['description']}")
+    lines.append("")
+    lines.append("Real models (anatomy_model; details: anatomy_library.py --show <model>):")
+    for name in model_names():
+        info = load_model(name)
+        lines.append(f"  - {name:<12} — {info['title']}, {info['source']['title']}, {info['licence']['name']}, "
+                     f"{'signed off' if is_reviewed(info) else 'not reviewed yet'}")
     lines.append("")
     lines.append("Built-in Three.js Procedural Organ Presets (8):")
     for p in STUDIO_PRESETS["3d_procedural_organ_presets"]:

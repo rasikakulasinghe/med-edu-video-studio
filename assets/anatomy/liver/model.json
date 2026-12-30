@@ -1,0 +1,471 @@
+{
+ "id": "liver",
+ "title": "Liver and biliary tree",
+ "file": "model.glb",
+ "units": "mm",
+ "source": {
+  "title": "BodyParts3D",
+  "version": "4.0, part-of set",
+  "url": "https://dbarchive.biosciencedbc.jp/en/bodyparts3d/download.html",
+  "origin": "Adult male reference body (whole-body MRI, completed by medical illustrators)"
+ },
+ "licence": {
+  "name": "CC BY 4.0",
+  "url": "https://creativecommons.org/licenses/by/4.0/"
+ },
+ "credit": "3D model: BodyParts3D, © The Database Center for Life Science, CC BY 4.0, adapted",
+ "citation": "Mitsuhashi N, et al. BodyParts3D: 3D structure database for anatomical concepts. Nucleic Acids Res 2009;37:D782-5.",
+ "sha256": "4ead3545cf21c1ab725ff64ec0ff37eaff7ced15f101e806fe7dc4d1c4656cc6",
+ "changes": [
+  "Structures renamed to standard anatomical names and coloured by tissue; the source colours are not used.",
+  "Liver, bile ducts, vessels, duodenum and pancreas of the same body joined into one model.",
+  "The source names the whole tube from the hepatic ducts to the duodenum \"common hepatic duct\". It is divided where the cystic duct joins: common hepatic duct above, common bile duct below.",
+  "The source has two parts called segment VIII and a segment VII that is a copy of segment VI. The part called VIII that lies behind the other one is named segment VII here, and the copy is left out.",
+  "The pancreatic duct pierced the far wall of the duodenum in the source; it ends at the medial wall here.",
+  "Segments grouped into right and left lobe; segment IV and the caudate lobe stand on their own.",
+  "Surface simplified."
+ ],
+ "not_in_model": [
+  "Cystic artery",
+  "Falciform and other ligaments",
+  "Major duodenal papilla",
+  "Stomach",
+  "Inferior vena cava"
+ ],
+ "section": {
+  "axis": "z",
+  "through": [
+   -16.93,
+   1096.64,
+   145.14
+  ]
+ },
+ "solids": [],
+ "review": {
+  "status": "not_reviewed",
+  "reviewer": null,
+  "date": null,
+  "sha256": null,
+  "notes": ""
+ },
+ "landmarks": {
+  "Hepatocystic triangle": [
+   -25.7,
+   1095.15,
+   138.83
+  ],
+  "Triangle of Calot": [
+   -25.7,
+   1095.15,
+   138.83
+  ]
+ },
+ "either_side": {},
+ "structures": [
+  {
+   "name": "Liver",
+   "fma": "FMA7197"
+  },
+  {
+   "name": "Right lobe of liver",
+   "part_of": "Liver",
+   "fma": "FMA13362",
+   "synonyms": [
+    "Right lobe"
+   ]
+  },
+  {
+   "name": "Left lobe of liver",
+   "part_of": "Liver",
+   "fma": "FMA13363",
+   "synonyms": [
+    "Left lobe"
+   ]
+  },
+  {
+   "name": "Portal vein",
+   "synonyms": [
+    "Hepatic portal vein"
+   ]
+  },
+  {
+   "name": "Hepatic veins",
+   "synonyms": [
+    "Hepatic vein"
+   ]
+  },
+  {
+   "name": "Hepatic arteries",
+   "synonyms": [
+    "Hepatic artery"
+   ]
+  },
+  {
+   "name": "Biliary tree",
+   "fma": "FMA14665",
+   "synonyms": [
+    "Bile ducts"
+   ]
+  },
+  {
+   "name": "Intrahepatic arteries",
+   "part_of": "Hepatic arteries"
+  },
+  {
+   "name": "Intrahepatic bile ducts",
+   "part_of": "Biliary tree",
+   "synonyms": [
+    "Intrahepatic ducts"
+   ]
+  },
+  {
+   "name": "Intrahepatic portal branches",
+   "part_of": "Portal vein"
+  },
+  {
+   "name": "Pancreas",
+   "fma": "FMA7198"
+  },
+  {
+   "name": "Caudate lobe tributary of left hepatic biliary tree",
+   "part_of": "Intrahepatic bile ducts",
+   "fma": "FMA71889"
+  },
+  {
+   "name": "Left portal vein",
+   "part_of": "Portal vein",
+   "fma": "FMA15415",
+   "synonyms": [
+    "Left branch of portal vein"
+   ]
+  },
+  {
+   "name": "Right portal vein",
+   "part_of": "Portal vein",
+   "fma": "FMA15414",
+   "synonyms": [
+    "Right branch of portal vein"
+   ]
+  },
+  {
+   "name": "Caudate lobe branch of right portal vein",
+   "part_of": "Intrahepatic portal branches",
+   "fma": "FMA82706"
+  },
+  {
+   "name": "Caudate lobe branch of right hepatic artery",
+   "part_of": "Intrahepatic arteries",
+   "fma": "FMA70447"
+  },
+  {
+   "name": "Left hepatic vein",
+   "part_of": "Hepatic veins",
+   "fma": "FMA14339"
+  },
+  {
+   "name": "Right hepatic vein",
+   "part_of": "Hepatic veins",
+   "fma": "FMA14338"
+  },
+  {
+   "name": "Caudate lobe of liver",
+   "part_of": "Liver",
+   "fma": "FMA13365",
+   "synonyms": [
+    "Caudate lobe",
+    "Segment I of liver",
+    "Segment I"
+   ]
+  },
+  {
+   "name": "Segment II of liver",
+   "part_of": "Left lobe of liver",
+   "synonyms": [
+    "Liver segment II",
+    "Segment II"
+   ]
+  },
+  {
+   "name": "Segment III of liver",
+   "part_of": "Left lobe of liver",
+   "synonyms": [
+    "Liver segment III",
+    "Segment III"
+   ]
+  },
+  {
+   "name": "Segment IV of liver",
+   "part_of": "Liver",
+   "synonyms": [
+    "Liver segment IV",
+    "Segment IV"
+   ]
+  },
+  {
+   "name": "Segment V of liver",
+   "part_of": "Right lobe of liver",
+   "synonyms": [
+    "Liver segment V",
+    "Segment V"
+   ]
+  },
+  {
+   "name": "Segment VI of liver",
+   "part_of": "Right lobe of liver",
+   "synonyms": [
+    "Liver segment VI",
+    "Segment VI"
+   ]
+  },
+  {
+   "name": "Segment VII of liver",
+   "part_of": "Right lobe of liver",
+   "synonyms": [
+    "Liver segment VII",
+    "Segment VII"
+   ]
+  },
+  {
+   "name": "Segment VIII of liver",
+   "part_of": "Right lobe of liver",
+   "synonyms": [
+    "Liver segment VIII",
+    "Segment VIII"
+   ]
+  },
+  {
+   "name": "Anterior superior tributary of right hepatic biliary tree",
+   "part_of": "Intrahepatic bile ducts",
+   "fma": "FMA71867"
+  },
+  {
+   "name": "Anterior inferior tributary of right hepatic biliary tree",
+   "part_of": "Intrahepatic bile ducts",
+   "fma": "FMA71868"
+  },
+  {
+   "name": "Anterior superior segmental branch of right portal vein",
+   "part_of": "Intrahepatic portal branches",
+   "fma": "FMA15420"
+  },
+  {
+   "name": "Anterior inferior segmental branch of right portal vein",
+   "part_of": "Intrahepatic portal branches",
+   "fma": "FMA15421"
+  },
+  {
+   "name": "Anterior inferior segmental hepatic artery",
+   "part_of": "Intrahepatic arteries",
+   "fma": "FMA70443"
+  },
+  {
+   "name": "Anterior superior segmental hepatic artery",
+   "part_of": "Intrahepatic arteries",
+   "fma": "FMA70442"
+  },
+  {
+   "name": "Caudate lobe branch of left hepatic artery",
+   "part_of": "Intrahepatic arteries",
+   "fma": "FMA70455"
+  },
+  {
+   "name": "Hepatic artery proper",
+   "part_of": "Hepatic arteries",
+   "fma": "FMA14772",
+   "synonyms": [
+    "Proper hepatic artery"
+   ]
+  },
+  {
+   "name": "Middle hepatic vein",
+   "part_of": "Hepatic veins"
+  },
+  {
+   "name": "Lateral superior tributary of left hepatic biliary tree",
+   "part_of": "Intrahepatic bile ducts",
+   "fma": "FMA71887"
+  },
+  {
+   "name": "Lateral inferior tributary of left hepatic biliary tree",
+   "part_of": "Intrahepatic bile ducts",
+   "fma": "FMA71888"
+  },
+  {
+   "name": "Lateral superior segmental hepatic artery",
+   "part_of": "Intrahepatic arteries",
+   "fma": "FMA70452"
+  },
+  {
+   "name": "Lateral inferior segmental hepatic artery",
+   "part_of": "Intrahepatic arteries",
+   "fma": "FMA70453"
+  },
+  {
+   "name": "Left hepatic artery",
+   "part_of": "Hepatic arteries",
+   "fma": "FMA14779"
+  },
+  {
+   "name": "Left hepatic duct",
+   "part_of": "Biliary tree",
+   "fma": "FMA14670"
+  },
+  {
+   "name": "Medial inferior tributary of left hepatic biliary tree",
+   "part_of": "Intrahepatic bile ducts",
+   "fma": "FMA71886"
+  },
+  {
+   "name": "Medial superior tributary of left hepatic biliary tree",
+   "part_of": "Intrahepatic bile ducts",
+   "fma": "FMA71885"
+  },
+  {
+   "name": "Medial inferior segmental hepatic artery",
+   "part_of": "Intrahepatic arteries",
+   "fma": "FMA70450"
+  },
+  {
+   "name": "Medial superior segmental hepatic artery",
+   "part_of": "Intrahepatic arteries",
+   "fma": "FMA70449"
+  },
+  {
+   "name": "Posterior inferior tributary of right hepatic biliary tree",
+   "part_of": "Intrahepatic bile ducts",
+   "fma": "FMA71870"
+  },
+  {
+   "name": "Posterior superior tributary of right hepatic biliary tree",
+   "part_of": "Intrahepatic bile ducts",
+   "fma": "FMA71869"
+  },
+  {
+   "name": "Posterior inferior segmental branch of right portal vein",
+   "part_of": "Intrahepatic portal branches",
+   "fma": "FMA15424"
+  },
+  {
+   "name": "Posterior superior segmental branch of right portal vein",
+   "part_of": "Intrahepatic portal branches",
+   "fma": "FMA15423"
+  },
+  {
+   "name": "Posterior inferior segmental hepatic artery",
+   "part_of": "Intrahepatic arteries",
+   "fma": "FMA70446"
+  },
+  {
+   "name": "Posterior superior segmental hepatic artery",
+   "part_of": "Intrahepatic arteries",
+   "fma": "FMA70445"
+  },
+  {
+   "name": "Right hepatic artery",
+   "part_of": "Hepatic arteries",
+   "fma": "FMA14778"
+  },
+  {
+   "name": "Right hepatic duct",
+   "part_of": "Biliary tree",
+   "fma": "FMA14669"
+  },
+  {
+   "name": "Caudate lobe branch of left portal vein",
+   "part_of": "Intrahepatic portal branches",
+   "fma": "FMA15425"
+  },
+  {
+   "name": "Lateral inferior segmental branch of left portal vein",
+   "part_of": "Intrahepatic portal branches",
+   "fma": "FMA15432"
+  },
+  {
+   "name": "Lateral superior segmental branch of left portal vein",
+   "part_of": "Intrahepatic portal branches",
+   "fma": "FMA15431"
+  },
+  {
+   "name": "Medial superior segmental branch of left portal vein",
+   "part_of": "Intrahepatic portal branches",
+   "fma": "FMA15428"
+  },
+  {
+   "name": "Medial inferior segmental branch of left portal vein",
+   "part_of": "Intrahepatic portal branches",
+   "fma": "FMA15429"
+  },
+  {
+   "name": "Gallbladder",
+   "part_of": "Biliary tree",
+   "fma": "FMA7202",
+   "synonyms": [
+    "Gall bladder"
+   ]
+  },
+  {
+   "name": "Cystic duct",
+   "part_of": "Biliary tree",
+   "fma": "FMA14539"
+  },
+  {
+   "name": "Common hepatic duct",
+   "part_of": "Biliary tree",
+   "fma": "FMA14668",
+   "synonyms": [
+    "CHD"
+   ]
+  },
+  {
+   "name": "Common bile duct",
+   "part_of": "Biliary tree",
+   "synonyms": [
+    "Bile duct",
+    "CBD",
+    "Choledochal duct"
+   ]
+  },
+  {
+   "name": "Trunk of portal vein",
+   "part_of": "Portal vein",
+   "synonyms": [
+    "Main portal vein"
+   ]
+  },
+  {
+   "name": "Common hepatic artery",
+   "part_of": "Hepatic arteries",
+   "fma": "FMA14771"
+  },
+  {
+   "name": "Gastroduodenal artery",
+   "part_of": "Hepatic arteries",
+   "fma": "FMA14775",
+   "synonyms": [
+    "GDA"
+   ]
+  },
+  {
+   "name": "Right gastric artery",
+   "part_of": "Hepatic arteries",
+   "fma": "FMA14776"
+  },
+  {
+   "name": "Duodenum",
+   "fma": "FMA7206"
+  },
+  {
+   "name": "Parenchyma of pancreas",
+   "part_of": "Pancreas",
+   "fma": "FMA63120"
+  },
+  {
+   "name": "Pancreatic duct",
+   "part_of": "Pancreas",
+   "fma": "FMA10419",
+   "synonyms": [
+    "Main pancreatic duct"
+   ]
+  }
+ ]
+}

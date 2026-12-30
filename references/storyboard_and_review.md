@@ -21,7 +21,7 @@ Unless the user gave a script: hook (3 to 5 s), mechanism or anatomy, clinical m
 ```
 
 - `narration` in the storyboard is what is spoken. `script.txt` is only the user's original.
-- `callouts` are strings, or `{ "text", "anchor" }`. An anchor makes the label point: `[x, y]` as fractions of a picture or clip (from the left and top), or a structure name or `[x, y, z]` in a 3D scene.
+- `callouts` are strings, or `{ "text", "anchor" }`. An anchor makes the label point: `[x, y]` as fractions of a picture or clip (from the left and top), or a structure name or `[x, y, z]` in a 3D scene (names of the real models: `anatomy_library.py --find`).
 - `citation_tag` is shown as "Source: ...". `subtitle_text` replaces the narration in subtitles.
 - `"frame": false` lets a picture fill the frame without title or labels. `"fade_edges": true` fades in and out.
 - The fields of each kind of visual are in its `mode_*.md`.

@@ -5,6 +5,17 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.3.0] — 2026-12-30
+
+Real anatomical models, every problem of the deep audit fixed, and rewritten guides.
+
+### Real anatomical models
+- **Five models from human bodies:** heart, left kidney, liver with biliary tree, lungs and brain, with more than 500 named structures. All are CC BY 4.0; source, licence and every change are recorded in `assets/anatomy`.
+- **New scene fields:** `anatomy_model`, `hide_structures`, `see_through_structures`. Sections show true cut faces, and the scale bar works without `model_units`.
+- **`scripts/anatomy_library.py`** lists and finds structure names, and records a clinician's review. A clip says that a model is not reviewed until then.
+- **Errors in the sources corrected**, among them exchanged left and right sides, a misnamed coronary branch and liver segment VII.
+- **Fixed:** in a batch, labels of the previous 3D scene could stay on the next one.
+
 ### Fixed after the deep audit
 Projects made with an earlier version need one new approval, and the quality check is stricter.
 

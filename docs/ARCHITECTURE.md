@@ -1,4 +1,4 @@
-# Architecture Guide: `med-edu-video-studio` (`v0.2.0`)
+# Architecture Guide: `med-edu-video-studio` (`v0.3.0`)
 
 For developers who maintain or extend the skill.
 
@@ -31,12 +31,15 @@ SKILL.md                    what the agent reads first; host question limits, ga
 references/                 one file per stage or kind of visual, read when needed
 scripts/common.py           files, paths, fingerprints, approval, fonts, contrast
 scripts/storyboard_checks.py  every storyboard rule (errors and warnings)
+scripts/anatomy_library.py  names, sources and clinical review of the real models
 scripts/overlay.py          frame, labels, pointers, sources and scale bar drawn over a picture
 scripts/project_init.py … deliver_qa.py   one command per step
 scripts/skill_ops.py        doctor, install, update, status, resume, clean, qa, test
 engine/remotion-template/   motion graphics: MedicalScene.tsx (layout), Graphic.tsx (charts)
-engine/threejs-anatomy/     sdf.mjs (solid shapes), presets.mjs (organs), viewer.mjs (camera, section, labels), render_3d.mjs (browser and FFmpeg)
+engine/threejs-anatomy/     sdf.mjs (solid shapes), presets.mjs (organs), section.mjs (cut faces of real models), viewer.mjs (camera, labels), render_3d.mjs (browser and FFmpeg)
 engine/blender-anatomy/     render_anatomy.py
+assets/anatomy/             real models with source, licence, changes, names and review
+tools/build_anatomy_library.py  makes the real models from the original downloads
 assets/fonts/               Noto Sans with Sinhala, Tamil, symbols (SIL OFL)
 templates/                  project_schema.json, brands, glossaries, storyboard_viewer.html
 evals/                      tests and trigger prompts
@@ -106,6 +109,8 @@ Safety: paths stay inside the project; IDs and colours are checked against fixed
 
 Organs are solid shapes described by distance functions (`sdf.mjs`) and turned into surfaces, so that a section shows walls and cavities.
 
+Real models are surfaces, some inside others. `section.mjs` cuts them with the plane, works out what is solid from the nesting, and draws the cut faces. A picture that is the same as the one before is not drawn again.
+
 ### Remotion (`motion_graphic`)
 
 `MedicalScene.tsx` lays out title, text, labels and sources, and shrinks text a little to fit; if it still does not fit, the render stops with an error. `Graphic.tsx` draws the types listed in `GRAPHIC_TYPES`. The project is bundled once for all scenes.
@@ -131,7 +136,9 @@ FFmpeg with a frame drawn by `overlay.py`. Pictures are fitted, not cropped, and
 
 ## 10. Extending
 
-**A built-in organ.** Add a builder to `presets.mjs` and to `PRESETS`: solids with a name and colour, and `landmarks` for places that are not a part of their own. Add the name to `ORGAN_PRESETS` in `storyboard_checks.py` and to `anatomy_preset` in the schema. List its structures in `references/mode_3d_anatomy.md`: a live test draws a label to every name in that list. Check all six views and a section against an anatomy atlas, and have a clinician look at them.
+**A real model.** `assets/anatomy/<name>/` holds `model.glb` (millimetres, one mesh for each structure) and `model.json` (source, licence, changes, names, landmarks, usual section, review). Both are written by `tools/build_anatomy_library.py` from the original downloads, so every correction is on record and can be repeated: add a function for the organ and run `python3 tools/build_anatomy_library.py --sources <folder> --only <name>`. It needs numpy, scipy and fast-simplification; the skill itself does not. Only public domain, CC0 and CC BY sources are accepted. Compare names with an atlas, because sources contain errors. A review belongs to one exact file (SHA-256) and lapses when it changes.
+
+**A schematic organ.** Add a builder to `presets.mjs` and to `PRESETS`: solids with a name and colour, and `landmarks` for places that are not a part of their own. Add the name to `ORGAN_PRESETS` in `storyboard_checks.py` and to `anatomy_preset` in the schema. List its structures in `references/mode_3d_anatomy.md`: a live test draws a label to every name in that list. Check all six views and a section against an anatomy atlas, and have a clinician look at them.
 
 **A chart type.** Add it to `GRAPHIC_TYPES` and `check_graphic()` in `storyboard_checks.py`, draw it in `Graphic.tsx`, describe it in `references/mode_motion_graphic.md`, and add an example to `GRAPHICS` in `evals/audit_regression_test.py`.
 
@@ -153,9 +160,9 @@ python3 scripts/skill_ops.py --test --live-engines    # also needs Remotion, Thr
 ```
 
 - `evals/workflow_smoke_test.py`: whole projects from start to QA.
-- `evals/audit_regression_test.py`: one check for each problem found in the audit; `--live` draws every organ label and chart; `--only <text>` runs some.
+- `evals/audit_regression_test.py`: one check for each problem found in the audit; `--live` draws every label of every organ and real model, and every chart; `--only <text>` runs some.
 - `evals/trigger_evals.json`: prompts that should and should not start the skill.
 
-Not tested automatically: paid services, real anatomical models, graphics cards, Windows and macOS, CapCut, and the medicine.
+Not tested automatically: paid services, graphics cards, Windows and macOS, CapCut, and the medicine.
 
 Before a release: run both suites with live engines, set the same version in `VERSION`, `SKILL.md`, `CHANGELOG.md`, `README.md`, `docs/` and the engine `package.json` files, commit no `node_modules`, projects or keys, then tag it.

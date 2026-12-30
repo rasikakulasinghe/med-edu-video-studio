@@ -1,4 +1,4 @@
-# User Guide: `med-edu-video-studio` (`v0.2.0`)
+# User Guide: `med-edu-video-studio` (`v0.3.0`)
 
 For clinicians and teachers who want accurate teaching clips, in Claude or Google Antigravity. In the commands, `<skill>` is the skill folder and `<P>` is your project folder.
 
@@ -28,7 +28,7 @@ Ask in plain words: "Make a 45 second clip on the bundle branches for final year
 - Your approval belongs to the exact content. If words, pictures or labels change afterwards, you are asked again.
 - A 3D scene names its organ or model. Nothing is guessed from the title.
 - Subtitles use the words you approved. Possible misspellings are listed, never changed.
-- **Watch the clip before you publish it.** The program checks files, sizes, sound and consistency. It cannot judge medicine, and the built-in 3D organs are teaching schematics, not specimens.
+- **Watch the clip before you publish it.** The program checks files, sizes, sound and consistency. It cannot judge medicine, and the schematic 3D organs are drawings, not specimens. The real models come from single donors, so they do not show normal variation.
 
 ## 2. Install
 
@@ -102,7 +102,15 @@ Keys are read only from environment variables. Never paste a key into the chat.
 
 ### 3D anatomy
 
-Use your own model (GLB, glTF, OBJ, STL), or a built-in organ: heart, vessel, biliary tree, brain, kidney, lung, synapse, cell. Labels point to the structure they name; a dashed line means that it lies behind something. You can ask for a view (front, back, left, right, above, below), a section, or a beating heart at a given rate. A measured scale bar needs a real model whose unit you know.
+Three choices:
+
+- **Real models**, included: heart, left kidney, liver with biliary tree, lungs, brain. They come from open anatomy libraries, and their source is shown on screen. You can remove parts, make parts see-through, cut a section and show a scale bar in millimetres.
+- **Your own model** (GLB, glTF, OBJ, STL).
+- **Schematic organs**: heart (can beat), vessel, biliary tree, brain, kidney, lung, synapse, cell.
+
+`python3 <skill>/scripts/anatomy_library.py` lists the real models, `--show heart` lists the structures of one, and `--find "cystic duct"` searches all of them. Each clip says "Model not yet reviewed by a clinician" until a clinician has looked at the model. To record that review: `anatomy_library.py --sign-off heart --reviewer "Name, role"`. It lapses if the model file changes.
+
+ Labels point to the structure they name; a dashed line means that it lies behind something. You can ask for a view (front, back, left, right, above, below), a section, or a beating heart at a given rate. A scale bar for your own model needs its unit.
 
 ### Charts and pathways
 
@@ -134,7 +142,7 @@ The length follows the recording. You are offered three ways to show it, then a 
 **Surgical anatomy, vertical.**
 > A 40 second vertical clip on the hepatocystic triangle for surgical trainees, narrated with the free voice, with soft music.
 
-The built-in biliary model is a schematic of the usual arrangement. For variant anatomy or an operative view, give a real model, images or video.
+The real liver model shows the ducts, gallbladder and portal structures of one person, without the cystic artery; the schematic biliary model shows that artery in its usual place. For variant anatomy or an operative view, give a real model, images or video.
 
 **Silent radiology clip.**
 > A silent 60 second clip comparing UIP and NSIP from my two CT images. Point to the honeycombing. Burn in the subtitles.
@@ -181,6 +189,13 @@ python3 deliver_qa.py <P>
 | `--clean <P> --dry-run` | shows which working files could be deleted |
 | `--brands`, `--glossaries`, `--presets` | lists what is built in |
 | `--test` | runs the automatic tests |
+
+| `anatomy_library.py` | Does |
+| :--- | :--- |
+| (nothing) | lists the real models and whether they are reviewed |
+| `--show <model>` | names, source, licence, changes, and what is missing from the model |
+| `--find "<structure>"` | finds a structure in every model |
+| `--sign-off <model> --reviewer "Name, role"` | records a clinician's review; `--withdraw <model>` removes it |
 
 Add `--json`, `--dry-run` or `--offline` where they apply. The scene fields are in [`references/`](../references/).
 
