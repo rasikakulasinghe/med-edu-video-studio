@@ -373,6 +373,35 @@ def live_every_graphic(root: Path) -> None:
     assert out.count("remotion_still") == len(GRAPHICS), out[-1500:]
 
 
+def _whole_project(root: Path, name: str, mode: str, scene: dict[str, Any]) -> None:
+    """From storyboard to QA with the real engine: joins cleanly, one keyframe a second, fades only where asked."""
+    p = new_project(root, name, mode, [{**copy.deepcopy(scene), "duration_sec": 2, "fade_edges": True}, {**copy.deepcopy(scene), "duration_sec": 1}])
+    cli("storyboard_build.py", p, "--approve")
+    cli("render_orchestrator.py", p)
+    cli("audio_master.py", p)
+    assert "QA RESULT: PASS" in cli("deliver_qa.py", p)
+    final = str(p / "output/final.mp4")
+    probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=pix_fmt,color_space,color_range:packet=flags",
+                            "-of", "csv", final], capture_output=True, text=True).stdout
+    assert "yuv420p,tv,bt709" in probe, probe[-200:]
+    assert probe.count("packet,K") >= 3, "one keyframe a second is needed to cut the clip in an editor"
+    from PIL import Image, ImageStat
+    light = []
+    for i, t in enumerate(("0", "1", "2.05")):
+        f = root / f"{name}{i}.png"
+        ffmpeg("-ss", t, "-i", final, "-frames:v", "1", str(f))
+        light.append(ImageStat.Stat(Image.open(f).convert("L")).mean[0])
+    assert light[0] < 2 and light[1] > 5 and light[2] > 5, f"fades: {light}"
+
+
+def live_motion_graphic_to_qa(root: Path) -> None:
+    _whole_project(root, "wholemg", "motion_graphic", {"graphic": CHART})
+
+
+def live_3d_to_qa(root: Path) -> None:
+    _whole_project(root, "whole3d", "3d_anatomy", {"anatomy_preset": "kidney"})
+
+
 def live_overfull_slide_is_refused(root: Path) -> None:
     long = "Very long callout text that goes on and on about nothing in particular " * 14
     p = new_project(root, "overfull", "motion_graphic", [{"callouts": [long] * 6}])

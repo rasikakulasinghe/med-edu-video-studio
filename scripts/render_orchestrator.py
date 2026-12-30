@@ -66,6 +66,17 @@ def _optional_edge_fade(scene: dict[str, Any], dur: float, max_fade: float = 0.3
     return f",fade=t=in:st=0:d={fade_d:.3f},fade=t=out:st={fade_out_st:.3f}:d={fade_d:.3f}"
 
 
+def fade_finished_scene(scene: dict[str, Any], path: Path, ffmpeg: str, fps: int) -> None:
+    """Add the requested fades to a scene that Remotion or Three.js has encoded itself."""
+    dur = probe_media_duration(path) or float(scene["duration_sec"])
+    tmp = path.with_suffix(".fade.mp4")
+    subprocess.run(
+        [ffmpeg, "-y", "-v", "error", "-i", str(path), "-vf", _optional_edge_fade(scene, dur).lstrip(","), *capcut_video_encode_args(fps), "-an", str(tmp)],
+        check=True,
+    )
+    tmp.replace(path)
+
+
 def _quiet_npm_env(has_gpu: bool) -> dict[str, str]:
     env = os.environ.copy()
     env["NPM_CONFIG_LOGLEVEL"] = "error"
@@ -428,6 +439,10 @@ def render_remotion_scene(
     if still_only:
         # Late enough that every animated label and curve has arrived.
         cmd += ["--frame", str(max(0, int(frame_count(scene, project) * 0.92) - 1))]
+    else:
+        # Remotion's defaults give full-range colour (yuvj420p), which editors show wrongly and QA refuses.
+        cmd += ["--color-space", "bt709", "--pixel-format", "yuv420p", "--jpeg-quality", "97", "--crf", "17", "--muted",
+                "--gop", str(int(project["video"]["fps"]))]
     out_path.unlink(missing_ok=True)
     try:
         res = subprocess.run(cmd, cwd=str(remotion_dir), env=_quiet_npm_env(has_gpu), capture_output=True, text=True)
@@ -692,11 +707,16 @@ def main() -> int:
             sc, out_abs, _, _ = job
             sid = sc["scene_id"]
             if sid in done:
+                if sc.get("fade_edges") and not args.preview:
+                    fade_finished_scene(sc, out_abs, ffmpeg, int(project["video"]["fps"]))
                 return done[sid], None
             if not args.preview:
                 print(f"[RENDER] {sid} ({mode}, {sc['duration_sec']}s) ...")
             try:
-                return render_scene(sc, project, brand, project_dir, out_abs, hw, args.preview, bundle), None
+                engine = render_scene(sc, project, brand, project_dir, out_abs, hw, args.preview, bundle)
+                if engine in {"remotion", "threejs"} and sc.get("fade_edges") and ffmpeg:
+                    fade_finished_scene(sc, out_abs, ffmpeg, int(project["video"]["fps"]))
+                return engine, None
             except EngineMissing as exc:
                 reason = str(exc)
             except RuntimeError as exc:

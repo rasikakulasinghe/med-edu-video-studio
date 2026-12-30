@@ -35,7 +35,7 @@ Copy or clone this folder as `med-edu-video-studio` into the skills folder of yo
 
 In claude.ai, upload the folder as a zip file in the skills settings. What can run there depends on the machine: check with `--doctor`.
 
-You need Python 3.10 or newer with Pillow, and FFmpeg with libass. 3D and motion graphics also need Node.js 18 or newer. Blender is optional.
+You need Python 3.10 or newer with Pillow, and FFmpeg with libass. 3D and motion graphics also need Node.js 20 or newer. Blender is optional.
 
 Run the cross-platform skill diagnostics (`--doctor`), self-updater (`--update`), or engine installer (`--install`):
 ```bash

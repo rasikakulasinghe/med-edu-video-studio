@@ -113,6 +113,19 @@ def _own_file(project_dir: Path, rel: str | None, what: str) -> Path | None:
     return path
 
 
+def stream_signature(path: Path) -> str:
+    """Everything that must be equal for two videos to be joined without encoding them again."""
+    ffprobe = which_any("ffprobe", "ffprobe.exe")
+    if not ffprobe:
+        return str(path)
+    res = subprocess.run(
+        [ffprobe, "-v", "error", "-select_streams", "v:0", "-show_data_hash", "md5", "-show_entries",
+         "stream=codec_name,profile,level,width,height,pix_fmt,time_base,r_frame_rate,color_range,color_space,extradata_hash", "-of", "csv", str(path)],
+        capture_output=True, text=True,
+    )
+    return res.stdout.strip() or str(path)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Master final MP4 with audio mix and subtitles.")
     parser.add_argument("project_dir")
@@ -315,49 +328,41 @@ def main() -> int:
             two_pass_loudnorm(ffmpeg, pre_norm_wav, master_wav, target_lufs, video_dur)
             pre_norm_wav.unlink(missing_ok=True)
 
-    # Single-pass final mux: stream-copy video when no burned subtitles (instant, lossless!),
-    # falling back to single-pass CapCut-safe H.264 encode if chunks differ or subtitles are burned in.
+    # The video is copied without loss when nothing is burned in and all scenes were encoded alike.
+    # Scenes from different encoders (a text card beside a Remotion scene) have different clocks and headers:
+    # copying them would give wrong timing, so they are joined as pictures and encoded once.
     fps = int(project["video"]["fps"])
-    audio_inputs = ["-i", str(master_wav)] if master_wav is not None else []
-    audio_maps = (
-        ["-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-profile:a", "aac_low", "-ar", "48000", "-ac", "2", "-b:a", "192k", "-shortest"]
-        if master_wav is not None
-        else ["-map", "0:v:0", "-an"]
-    )
-    if burn_subs:
-        vf_args = ["-vf", f"setsar=1,ass={ass_path.name}:fontsdir={escape_ffmpeg_filter_path(FONTS_DIR)},format=yuv420p"]
-    else:
-        vf_args = ["-vf", "setsar=1,format=yuv420p"]
-
+    audio_out = ["-c:a", "aac", "-profile:a", "aac_low", "-ar", "48000", "-ac", "2", "-b:a", "192k", "-shortest"]
     used_copy = False
-    if not burn_subs:
-        copy_cmd = [
-            ffmpeg, "-y", "-v", "error",
-            "-f", "concat", "-safe", "0", "-i", str(concat_list),
-            *audio_inputs,
-            *audio_maps,
-            "-c:v", "copy",
-            "-movflags", "+faststart",
-            str(final_mp4),
-        ]
-        res = subprocess.run(copy_cmd)
-        if res.returncode == 0 and final_mp4.exists():
-            used_copy = True
+    if not burn_subs and len({stream_signature(c) for c in chunks}) == 1:
+        audio_args = ["-i", str(master_wav), "-map", "0:v:0", "-map", "1:a:0", *audio_out] if master_wav is not None else ["-map", "0:v:0", "-an"]
+        res = subprocess.run(
+            [ffmpeg, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(concat_list), *audio_args,
+             "-c:v", "copy", "-movflags", "+faststart", str(final_mp4)]
+        )
+        joined = probe_media_duration(final_mp4) if res.returncode == 0 and final_mp4.exists() else None
+        used_copy = joined is not None and abs(joined - video_dur) < 0.25
 
     if not used_copy:
-        encode_cmd = [
-            ffmpeg, "-y", "-v", "error",
-            "-f", "concat", "-safe", "0", "-i", str(concat_list),
-            *audio_inputs,
-            *vf_args,
-            *audio_maps,
-            "-c:v", "libx264", "-profile:v", "high", "-preset", "fast", "-pix_fmt", "yuv420p", "-crf", "18",
-            "-r", str(fps), "-g", str(max(1, fps)),
-            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-            "-movflags", "+faststart",
-            str(final_mp4),
-        ]
-        subprocess.run(encode_cmd, cwd=str(ass_path.parent) if burn_subs else None, check=True)
+        n = len(chunks)
+        graph = "".join(f"[{k}:v:0]setpts=PTS-STARTPTS,setsar=1[p{k}];" for k in range(n))
+        graph += "".join(f"[p{k}]" for k in range(n)) + f"concat=n={n}:v=1:a=0"
+        if burn_subs:
+            graph += f",ass={ass_path.name}:fontsdir={escape_ffmpeg_filter_path(FONTS_DIR)}"
+        graph += ",format=yuv420p[v]"
+        subprocess.run(
+            [
+                ffmpeg, "-y", "-v", "error", *[a for c in chunks for a in ("-i", str(c))],
+                *(["-i", str(master_wav)] if master_wav is not None else []),
+                "-filter_complex", graph, "-map", "[v]", *(["-map", f"{n}:a:0", *audio_out] if master_wav is not None else ["-an"]),
+                "-c:v", "libx264", "-profile:v", "high", "-preset", "fast", "-pix_fmt", "yuv420p", "-crf", "18",
+                "-r", str(fps), "-g", str(max(1, fps)),
+                "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+                "-movflags", "+faststart",
+                str(final_mp4),
+            ],
+            cwd=str(ass_path.parent) if burn_subs else None, check=True,
+        )
 
     final_dur = probe_media_duration(final_mp4)
     project["stage"] = "mastered"
