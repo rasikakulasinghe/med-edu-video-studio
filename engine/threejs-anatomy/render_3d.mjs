@@ -31,6 +31,9 @@ if (jobs.length === 0) {
   process.exit(2);
 }
 
+// Python holds this pipe open. When it is stopped, this process must not go on drawing in the background.
+process.stdin.on("end", () => process.exit(1)).on("error", () => process.exit(1)).resume();
+
 const { chromium } = await import("playwright");
 const width = project.video.width;
 const height = project.video.height;
@@ -128,36 +131,35 @@ function projectFileToUrl(absFile) {
 const launchArgs = process.env.MED_EDU_GL === "gpu"
   ? ["--ignore-gpu-blocklist", "--enable-gpu"]
   : ["--use-gl=angle", "--use-angle=swiftshader", "--enable-webgl", "--ignore-gpu-blocklist", "--enable-unsafe-swiftshader"];
+const systemBrowser = process.env.MED_EDU_BROWSER; // a Chrome, Edge or Chromium that the Python side found
 let browser;
 let exitCode = 0;
 try {
   try {
     browser = await chromium.launch({ headless: true, args: launchArgs });
-  } catch {
-    try {
-      browser = await chromium.launch({ channel: "chrome", headless: true, args: launchArgs });
-    } catch {
-      browser = await chromium.launch({ channel: "msedge", headless: true, args: launchArgs });
-    }
+  } catch (e) {
+    const others = [...(systemBrowser ? [{ executablePath: systemBrowser }] : []), { channel: "chrome" }, { channel: "msedge" }];
+    for (const which of others) browser ??= await chromium.launch({ ...which, headless: true, args: launchArgs }).catch(() => undefined);
+    if (!browser) throw new Error(`no browser for the 3D engine; run skill_ops.py --install (${e.message.split("\n")[0]})`);
   }
 
-  const page = await browser.newPage({ viewport: { width, height } });
   const problems = [];
-  page.on("pageerror", (e) => problems.push(e.message));
-  page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
-  await page.goto(`${baseUrl}/anatomy_viewer.html`, { waitUntil: "load" });
-  await page.waitForFunction(() => window.viewerReady === true, null, { timeout: 60000 }).catch(() => {
-    throw new Error(`the 3D viewer did not start: ${problems.join(" | ") || "no message from the browser"}`);
-  });
+  const openPage = async () => {
+    const fresh = await browser.newPage({ viewport: { width, height } });
+    fresh.on("pageerror", (e) => problems.push(e.message));
+    fresh.on("console", (m) => m.type() === "error" && problems.push(m.text()));
+    await fresh.goto(`${baseUrl}/anatomy_viewer.html`, { waitUntil: "load" });
+    await fresh.waitForFunction(() => window.viewerReady === true, null, { timeout: 60000 }).catch(() => {
+      throw new Error(`the 3D viewer did not start: ${problems.join(" | ") || "no message from the browser"}`);
+    });
+    return fresh;
+  };
+  let page = await openPage();
 
-  for (const job of jobs) {
+  const draw = async (job) => {
     const scene = sb.scenes.find((s) => s.scene_id === job.scene_id);
-    if (!scene) {
-      console.error(`Scene ${job.scene_id} not found.`);
-      exitCode = 2;
-      break;
-    }
-    const outPath = path.resolve(job.out_path);
+    if (!scene) throw new Error(`Scene ${job.scene_id} not found.`);
+    const finalPath = path.resolve(job.out_path), outPath = finalPath.replace(/(\.\w+)$/, `.part-${process.pid}$1`);
     const stillOnly = Boolean(job.still);
     fs.mkdirSync(path.dirname(outPath), { recursive: true });
 
@@ -233,22 +235,37 @@ try {
         ff.on("close", (code) => resolve(code ?? 0));
       });
 
+      ff.stdin.on("error", () => {}); // FFmpeg's own exit code tells what went wrong
       let buf = null;
       for (let f = 0; f < totalFrames; f++) {
         const changed = await page.evaluate(({ frame, total }) => window.seekFrame(frame, total), { frame: f, total: totalFrames });
         if (changed || !buf) buf = await page.screenshot({ type: "jpeg", quality: 95 });
         if (!ff.stdin.write(buf)) {
-          await new Promise((r) => ff.stdin.once("drain", r));
+          await Promise.race([new Promise((r) => ff.stdin.once("drain", r)), ffDone]);
         }
       }
       ff.stdin.end();
       const ffCode = await ffDone;
-      if (ffCode !== 0) {
-        exitCode = ffCode;
-        break;
-      }
+      if (ffCode !== 0) throw new Error(`FFmpeg stopped with code ${ffCode}`);
     }
-    if (problems.length) throw new Error(`${job.scene_id}: ${problems[0]}`);
+    if (problems.length) throw new Error(problems[0]);
+    fs.renameSync(outPath, finalPath); // a file with the final name is always complete
+    return page.evaluate(() => window.unpointed());
+  };
+
+  // One line of JSON for each scene as soon as it is ready: a scene that fails, or a stop halfway, does not lose the others.
+  for (const job of jobs) {
+    const began = Date.now(), result = { scene_id: job.scene_id };
+    try {
+      result.unpointed = await draw(job);
+    } catch (e) {
+      result.error = String(e.message).split("\n")[0].replace(`${job.scene_id}: `, "");
+      problems.length = 0;
+      await page.close().catch(() => {});
+      page = await openPage();
+    }
+    result.seconds = Math.round((Date.now() - began) / 100) / 10;
+    process.stdout.write(`${JSON.stringify(result)}\n`);
   }
 } catch (e) {
   console.error(`Error: ${e.message}`);

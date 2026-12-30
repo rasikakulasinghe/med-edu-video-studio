@@ -98,6 +98,14 @@ def wrap_px(text: str, max_width: float, size: int, bold: bool = False, max_line
     return lines
 
 
+def fit_px(text: str, max_width: float, size: int, bold: bool, max_lines: int, what: str) -> list[str]:
+    """Wrap text that must be shown whole: words are never cut off without telling anyone."""
+    lines = wrap_px(text, max_width, size, bold)
+    if len(lines) > max_lines:
+        raise ValueError(f"{what} needs {len(lines)} lines but has room for {max_lines}; shorten it.")
+    return lines
+
+
 @dataclass
 class FrameLayout:
     """Where the picture sits inside the frame, with every label outside it."""
@@ -121,6 +129,15 @@ def caption_band_px(project: dict[str, Any], brand: dict[str, Any]) -> int:
     return int(round((margin + lines * font * 1.3 + 30) * s))
 
 
+def frame_text(scene: dict[str, Any], project: dict[str, Any]) -> str:
+    """The on-screen text to draw in the frame: none when the burned-in captions already show the same words."""
+    text = " ".join(str(scene.get("on_screen_text") or "").split())
+    captioned = project.get("subtitles", {}).get("mode") in {"burned_in", "both"}
+    if captioned and " ".join(str(scene.get("subtitle_text") or scene.get("narration") or text).split()) == text:
+        return ""
+    return text
+
+
 def _anchored(callout: Any) -> bool:
     return isinstance(callout, dict) and isinstance(callout.get("anchor"), (list, tuple)) and len(callout["anchor"]) == 2
 
@@ -129,7 +146,7 @@ def build_frame(
     scene: dict[str, Any],
     project: dict[str, Any],
     brand: dict[str, Any],
-    base_png: Path,
+    base_png: Path | None,
     marks_png: Path | None = None,
     media_size: tuple[int, int] | None = None,
     schematic: bool = False,
@@ -138,6 +155,7 @@ def build_frame(
     """Draw the frame around a picture: title, labels, source and disclaimer, none of it over the picture.
 
     marks_png gets the pointer lines for callouts that carry an [x, y] anchor (fractions of the picture).
+    Without base_png nothing is saved: it only checks, by raising ValueError, that every word fits.
     """
     from PIL import Image, ImageDraw
 
@@ -152,19 +170,25 @@ def build_frame(
     top = px(int(lay.get("safe_margin_9_16_top_px", 220))) if vertical else px(30)
     bottom_pad = px(int(lay.get("safe_margin_9_16_bottom_px", 280))) if vertical else px(24)
 
-    img = Image.new("RGB", (w, h), rgb("background"))
+    img = Image.new("RGB", (w, h) if base_png else (1, 1), rgb("background"))
     draw = ImageDraw.Draw(img)
 
     # Title block
-    y = top
+    y, inner = top, w - 2 * margin
     chapter = str(scene.get("chapter") or "").strip()
     if chapter:
-        draw_text(draw, (margin, y), chapter.upper(), rgb("accent_primary"), px(22), True)
-        y += line_height(px(22))
+        for line in fit_px(chapter.upper(), inner, px(22), True, 1, "the chapter"):
+            draw_text(draw, (margin, y), line, rgb("accent_primary"), px(22), True)
+            y += line_height(px(22))
     title_size = px(40)
-    for line in wrap_px(scene.get("title", ""), w - 2 * margin, title_size, True, max_lines=2 if (vertical or square) else 1):
+    for line in fit_px(scene.get("title", ""), inner, title_size, True, 3 if (vertical or square) else 2, "the title"):
         draw_text(draw, (margin, y), line, rgb("text_primary"), title_size, True)
         y += line_height(title_size)
+    text_size = px(28)
+    words = frame_text(scene, project)
+    for line in fit_px(words, inner, text_size, False, 4 if (vertical or square) else 3, "on_screen_text") if words else []:
+        draw_text(draw, (margin, y), line, rgb("text_secondary"), text_size)
+        y += line_height(text_size)
     media_top = y + px(12)
 
     # Footer: source and disclaimer, above the caption band when captions are burned in
@@ -183,8 +207,8 @@ def build_frame(
     if foot:
         widths = [text_width(t, foot_size) for t, _ in foot]
         one_row = sum(widths) + px(40) * (len(foot) - 1) <= w - 2 * margin
-        rows = 1 if one_row else len(foot)
-        bottom -= rows * line_height(foot_size)
+        rows = [(line, colour) for text, colour in foot for line in fit_px(text, inner, foot_size, False, 3, "the source or credit line")]
+        bottom -= (1 if one_row else len(rows)) * line_height(foot_size)
         if one_row:
             space = (w - 2 * margin - sum(widths)) / max(1, len(foot) - 1)
             fx = float(margin)
@@ -192,8 +216,7 @@ def build_frame(
                 draw_text(draw, (fx, bottom), text, colour, foot_size)
                 fx += tw + space
         else:
-            for i, (text, colour) in enumerate(foot):
-                line = wrap_px(text, w - 2 * margin, foot_size, max_lines=1)[0]
+            for i, (line, colour) in enumerate(rows):
                 draw_text(draw, (margin, bottom + i * line_height(foot_size)), line, colour, foot_size)
         bottom -= px(12)
 
@@ -202,18 +225,19 @@ def build_frame(
     series = [hex_to_rgb(c) for c in pal.get("data_series") or [pal["accent_primary"]]]
     size = px(28 if vertical else 26)
     boxes: list[tuple[tuple[int, int, int, int], list[str], Any, Any]] = []
+    paths: list[list[list[float]]] = []  # where each pointer starts, for rows of labels
     media_left, media_right, media_bottom = margin, w - margin, bottom
     if callouts and not (vertical or square):
         col_w = int(w * 0.25)
         media_right = w - margin - col_w - px(28)
         cy = media_top
         for i, (text, raw) in enumerate(callouts):
-            lines = wrap_px(text, col_w - px(40), size, True, max_lines=4)
+            lines = fit_px(text, col_w - px(40), size, True, 5, f"the label '{text}'")
             bh = len(lines) * line_height(size) + px(20)
             boxes.append(((w - margin - col_w, cy, w - margin, cy + bh), lines, series[i % len(series)], raw))
             cy += bh + px(14)
         if cy > bottom:
-            raise ValueError(f"Scene {scene.get('scene_id')}: the callouts do not fit beside the picture; shorten or split them.")
+            raise ValueError("the callouts do not fit beside the picture; shorten or split them.")
     elif callouts:
         cols = 1 if vertical and any(text_width(t, size, True) > (w - 2 * margin) / 2 - px(50) for t, _ in callouts) else 2
         gap = px(14)
@@ -222,14 +246,20 @@ def build_frame(
         for i, (text, raw) in enumerate(callouts):
             if i % cols == 0:
                 rows_boxes.append([])
-            rows_boxes[-1].append((wrap_px(text, cw - px(40), size, True, max_lines=3), series[i % len(series)], raw))
-        heights = [max(len(c[0]) for c in r) * line_height(size) + px(20) for r in rows_boxes]
+            rows_boxes[-1].append((fit_px(text, cw - px(40), size, True, 4, f"the label '{text}'"), series[i % len(series)], raw))
+        # Boxes of one size, so that the 3D engine can exchange them when a pointer would cross another.
+        heights = [max(len(c[0]) for r in rows_boxes for c in r) * line_height(size) + px(20)] * len(rows_boxes)
         cy = bottom - sum(heights) - gap * (len(heights) - 1)
         media_bottom = cy - px(18)
-        for r, rh in zip(rows_boxes, heights):
+        above, step = cy - px(9), min(px(12), (margin - px(8)) // max(1, len(heights) - 1))
+        for ri, (r, rh) in enumerate(zip(rows_boxes, heights)):
             for ci, (lines, colour, raw) in enumerate(r):
                 x0 = margin + ci * (cw + gap)
                 boxes.append(((x0, cy, x0 + cw, cy + rh), lines, colour, raw))
+                # A lower row points through the outer margin: a line behind the upper row would seem to start at another label.
+                left = ci == 0 and (cols == 2 or ri % 2 == 1)
+                edge, lane = (x0, margin - ri * step) if left else (x0 + cw, w - margin + ri * step)
+                paths.append([[edge, cy + rh / 2], [lane, cy + rh / 2], [lane, above]] if ri else [[x0 + cw / 2, cy]])
             cy += rh + gap
     for (x0, y0, x1, y1), lines, colour, _raw in boxes:
         draw.rounded_rectangle([x0, y0, x1, y1], radius=px(8), fill=rgb("surface_alt", "surface"), outline=colour, width=px(2))
@@ -242,16 +272,17 @@ def build_frame(
     mw = (media_right - media_left) // 2 * 2
     mh = (media_bottom - media_top) // 2 * 2
     if mw < w * 0.35 or mh < h * 0.2:
-        raise ValueError(
-            f"Scene {scene.get('scene_id')}: title and callouts leave too little room for the picture; shorten or split them."
-        )
+        raise ValueError("the title, text and callouts leave too little room for the picture; shorten or split them.")
     layout = FrameLayout(w, h, (media_left, media_top, mw, mh), [
         {
             "x0": b[0], "y0": b[1], "x1": b[2], "y1": b[3], "color": "#%02x%02x%02x" % tuple(colour),
             "text": callout_text(raw), "anchor": raw.get("anchor") if isinstance(raw, dict) else None,
+            "path": paths[i] if paths else None,
         }
-        for b, _lines, colour, raw in boxes
+        for i, (b, _lines, colour, raw) in enumerate(boxes)
     ])
+    if base_png is None:
+        return layout
     base_png.parent.mkdir(parents=True, exist_ok=True)
     img.save(base_png)
 
@@ -261,14 +292,14 @@ def build_frame(
         src_w, src_h = media_size or (mw, mh)
         k = min(mw / src_w, mh / src_h)
         fx, fy = media_left + (mw - src_w * k) / 2, media_top + (mh - src_h * k) / 2
-        for (x0, y0, x1, y1), _lines, colour, raw in boxes:
+        for i, ((x0, y0, x1, y1), _lines, colour, raw) in enumerate(boxes):
             if not _anchored(raw):
                 continue
             tx = fx + float(raw["anchor"][0]) * src_w * k
             ty = fy + float(raw["anchor"][1]) * src_h * k
-            start = (x0, (y0 + y1) / 2) if not (vertical or square) else ((x0 + x1) / 2, y0)
+            start = [tuple(p) for p in paths[i]] if paths else [(x0, (y0 + y1) / 2)]
             for width, col in ((px(7), (0, 0, 0, 170)), (px(3), (*colour, 255))):
-                md.line([start, (tx, ty)], fill=col, width=width)
+                md.line([*start, (tx, ty)], fill=col, width=width, joint="curve")
                 r = px(9) if width > px(3) else px(6)
                 md.ellipse([tx - r, ty - r, tx + r, ty + r], fill=col)
         for (x0, y0, x1, y1), *_ in boxes:

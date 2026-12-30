@@ -5,6 +5,39 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.4.0] — 2026-12-30
+
+Fewer surprises: the app asks before each decision, and nothing on screen is cut, lost or mislabelled in silence. Projects made with v0.3.0 are drawn and approved once more.
+
+### Asking and approving
+- **Question cards** for every setting, in two short cards with a recommended choice, and a third for a computer voice. "You decide" skips them. The project records who decided what, and the storyboard lists settings that nobody asked about.
+- **Gate 1 is enforced:** a storyboard cannot be approved without a recorded idea (`--idea`).
+- **Gate 2 needs real previews** of the present version of every scene. `--without-previews` is for the user's explicit yes.
+- **`storyboard_sheet_1.jpg`** shows all previews together, for a phone and for fewer tokens. The review page has "Approve all scenes", shows spoken and on-screen words apart, and its copied notes no longer say "APPROVED" for scenes nobody looked at.
+- **`output/credits.md`** lists sources, licences, and what is schematic or not reviewed.
+- Defaults are now the documented ones: silent and without subtitles. A recording that you give is used instead of being dropped.
+
+### Documentation
+- All guides follow the new steps. The user guide lists the less common options, and what to do when an update is refused after a model was signed off.
+
+### Fixed: pictures
+- Text was cut with "…" when it did not fit. Now the check says what to shorten.
+- `on_screen_text` was never drawn in 3D, image and footage clips. It now appears under the title.
+- In vertical and square 3D clips, pointers ran across other labels. Labels are sorted and pointers go around them.
+- A label whose structure was cut away or out of view stood there without a word. It is now reported at preview, approval and QA; a label on a hidden structure is an error.
+- A section plane in front of or behind the model left it whole, or removed it, without a word. It is now an error that gives the usable range.
+- Captions break into lines of similar length instead of leaving one word for the last one.
+- Charts: values outside the axis and bars that did not start at 0 are refused; long legends, large numbers and the text on arrows wrap instead of leaving the picture.
+
+### Fixed: working
+- A stopped or failed batch lost every finished 3D scene, and scenes replaced with `--force` could stay marked as finished. Each scene is now recorded when it is ready, with the time left.
+- Consent to a plain text card no longer carries over to a changed scene.
+- Unchanged previews, voice parts, word timings and voice models are reused.
+- Downloads: only public domain, CC0 and CC BY without asking; files with the same name are not overwritten; STL models no longer share one material file; DICOM, HEIC, PDF, PowerPoint and SVG files get a useful message.
+- Wrong types in `storyboard.json` give a clear message instead of a Python error. A misspelt field whose words would be missing from the clip is an error.
+- The same warning about several scenes is said once, and only by the storyboard and the quality check.
+- Motion graphics use an installed browser when their own cannot be downloaded, and `--install` adds one when there is none.
+
 ## [v0.3.0] — 2026-12-30
 
 Real anatomical models, every problem of the deep audit fixed, and rewritten guides.

@@ -20,12 +20,14 @@ from common import (
     hex_to_rgb,
     lint_storyboard_pedagogy,
     load_brand_kit,
-    load_json,
     load_project,
+    load_storyboard,
     resolve_safe_subpath,
     save_json,
     save_project,
     scene_content_hash,
+    scene_preview_hash,
+    settings_not_asked,
     unresolved_markers,
 )
 from overlay import draw_text, line_height, text_width, wrap_px
@@ -144,10 +146,50 @@ def file_to_data_uri(path: Path, max_dim: int = 768) -> str | None:
         return f"data:{mime};base64,{b64}"
 
 
+def write_sheets(scenes: list[dict[str, Any]], project: dict[str, Any], project_dir: Path, per_sheet: int = 6) -> list[Path]:
+    """All previews in one or a few pictures: easy to look at on a phone and in the chat, and cheaper than one file per scene."""
+    from PIL import Image, ImageDraw
+
+    for old in project_dir.glob("storyboard_sheet_*.jpg"):
+        old.unlink()
+    cols, width = (3, 480) if project["video"]["aspect_ratio"] == "9:16" else (2, 760)
+    out: list[Path] = []
+    for start in range(0, len(scenes), per_sheet):
+        cells = []
+        for sc in scenes[start : start + per_sheet]:
+            with Image.open(project_dir / sc["preview_image"]) as raw:
+                im = raw.convert("RGB")
+            cells.append((sc, im.resize((width, round(im.height * width / im.width)), Image.LANCZOS)))
+        cell_h = max(im.height for _, im in cells) + 34
+        used = min(cols, len(cells))
+        sheet = Image.new("RGB", (used * width, -(-len(cells) // cols) * cell_h), (20, 24, 32))
+        draw = ImageDraw.Draw(sheet)
+        for i, (sc, im) in enumerate(cells):
+            x, y = i % cols * width, i // cols * cell_h
+            sheet.paste(im, (x, y + 34))
+            head = wrap_px(f"{sc['scene_id']}  {sc['title']}", width - 20, 18, True, max_lines=1)[0]
+            draw_text(draw, (x + 10, y + 5), head, (241, 245, 249), 18, True)
+        path = project_dir / f"storyboard_sheet_{start // per_sheet + 1}.jpg"
+        sheet.save(path, quality=88)
+        out.append(path)
+    return out
+
+
+def has_real_preview(scene: dict[str, Any], project: dict[str, Any], project_dir: Path) -> bool:
+    """True when the scene has a picture by its real engine that shows it as it is now."""
+    rel = scene.get("preview_image")
+    return bool(rel) and (project_dir / rel).is_file() and scene.get("preview_hash") == scene_preview_hash(scene, project, project_dir)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build storyboard.md and interactive storyboard_viewer.html.")
     parser.add_argument("project_dir")
     parser.add_argument("--approve", action="store_true", help="Mark storyboard as explicitly approved in project.json.")
+    parser.add_argument("--idea", default="", help="Title of the idea the user picked, if project_init.py did not record it (Gate 1).")
+    parser.add_argument(
+        "--without-previews", action="store_true",
+        help="With --approve: the user was told that some scenes have only a planning card, and approved them anyway.",
+    )
     parser.add_argument("--force-previews", action="store_true", help="Regenerate fallback preview stills.")
     args = parser.parse_args()
 
@@ -156,10 +198,7 @@ def main() -> int:
         project = load_project(project_dir)
         brand = load_brand_kit(project_dir)
         sb_path = project_dir / "storyboard.json"
-        if not sb_path.exists():
-            print(f"ERROR: storyboard.json not found in {project_dir}", file=sys.stderr)
-            return 2
-        sb = load_json(sb_path)
+        sb = load_storyboard(project_dir)
     except (FileNotFoundError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
@@ -178,6 +217,24 @@ def main() -> int:
         print(
             f"BLOCKED: cannot approve while facts are marked TODO, TBD or UNVERIFIED: {found}. "
             "Check each one against a source, or take the claim out.",
+            file=sys.stderr,
+        )
+        return 3
+    if args.idea.strip():
+        project["gates"].update(idea_approved=True, selected_idea_title=args.idea.strip())
+        save_project(project_dir, project)
+    if args.approve and not project["gates"].get("idea_approved"):
+        print(
+            "BLOCKED (Gate 1): no idea is recorded. Ask the user which idea to use, then run storyboard_build.py "
+            f'{project_dir} --idea "<the picked idea>" --approve.',
+            file=sys.stderr,
+        )
+        return 3
+    unseen = [str(s["scene_id"]) for s in scenes if not has_real_preview(s, project, project_dir)]
+    if args.approve and unseen and not args.without_previews:
+        print(
+            f"BLOCKED (Gate 2): the user cannot have seen {', '.join(unseen)} as it is now. Run render_orchestrator.py {project_dir} --preview, "
+            "build the storyboard again and show it. If the engine is missing and the user agrees to planning cards, add --without-previews.",
             file=sys.stderr,
         )
         return 3
@@ -203,14 +260,16 @@ def main() -> int:
             return 2
         preview_rel = str(preview_abs.relative_to(project_dir))
 
-        if args.force_previews or not preview_abs.exists():
+        # A planning card costs nothing, so it always follows the storyboard; a real picture stays until it is drawn again.
+        if args.force_previews or not preview_abs.exists() or not sc.get("preview_hash"):
             render_fallback_preview_still(sc, project, brand, preview_abs, project_dir)
             sc["preview_hash"] = None
-        stale_preview = sc.get("preview_hash") not in (None, new_hash)
-        if stale_preview:
+        elif sc["preview_hash"] != scene_preview_hash(sc, project, project_dir):
             check_warnings.append(f"Scene {sid}: its preview shows an earlier version; run render_orchestrator.py --preview --scenes {sid}.")
+        if sc.get("unpointed_labels"):
+            check_warnings.append(f"Scene {sid}: no pointer for {', '.join(sc['unpointed_labels'])} (cut away, out of view, or not in the model).")
         sc["preview_image"] = preview_rel
-        if sc.get("render_status", "pending") == "pending":
+        if sc.get("render_status", "pending") == "pending" and sc.get("preview_hash"):
             sc["render_status"] = "previewed"
 
         v_sc = dict(sc)
@@ -236,6 +295,7 @@ def main() -> int:
         project["stage"] = "storyboard_ready"
     save_project(project_dir, project)
 
+    not_asked = settings_not_asked(project)
     # 1. Markdown Storyboard Table
     md_lines = [
         f"# Storyboard — {project['title']}",
@@ -247,6 +307,7 @@ def main() -> int:
         f"- **Audio:** `{project['audio']['sound_mode']}` | **Subtitles:** `{project['subtitles']['mode']}`",
         f"- **Specialty:** `{project['clinical']['specialty']}` | **Brand Kit:** `{project['brand_kit']}`",
         "",
+        *([f"- **Not asked yet:** {'; '.join(not_asked)}", ""] if not_asked else []),
         "| Scene | Time | Title | Narration / On-Screen Text | Visual Directive & Callouts | Citation | Preview |",
         "| :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
     ]
@@ -288,6 +349,7 @@ def main() -> int:
         "subtitles": project["subtitles"],
         "clinical": project["clinical"],
         "brand_kit": project["brand_kit"],
+        "not_asked": not_asked,
         "total_duration_sec": total_dur,
         "pedagogy_warnings": check_warnings + pedagogy_warnings,
         "scenes": viewer_scenes,
@@ -299,6 +361,8 @@ def main() -> int:
 
     print(f"Storyboard built: {len(scenes)} scenes ({total_dur:.1f}s)")
     print(f"  Markdown : {md_path}")
+    sheets = write_sheets(scenes, project, project_dir)
+    print(f"  Pictures : {', '.join(str(p) for p in sheets)}")
     print(f"  HTML View: {html_path} ({html_path.stat().st_size // 1024} KB)")
     if pedagogy_warnings:
         print(f"  Pacing/Density: {len(pedagogy_warnings)} warning(s)")
@@ -308,6 +372,12 @@ def main() -> int:
         print("  Pacing/Density: OK")
     for cw in check_warnings[:12]:
         print(f"  [WARN] {cw}")
+    if len(check_warnings) > 12:
+        print(f"  ... and {len(check_warnings) - 12} more in storyboard.md")
+    if unseen:
+        print(f"  Previews : {len(scenes) - len(unseen)} of {len(scenes)} are real pictures of the present version; missing: {', '.join(unseen)}")
+    if not_asked:
+        print(f"  Not asked: {'; '.join(not_asked)}. Name these when you ask for approval.")
     if reopened:
         print(f"  Gate 2   : REOPENED ({reopened}); show the new version and ask for approval again.")
     if args.approve:

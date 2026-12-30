@@ -4,34 +4,40 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
+import queue
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from common import (
     SKILL_ROOT,
     callout_texts,
     detect_hardware,
+    find_browser_binary,
+    find_headless_shell,
     gate_2_blocked,
     hex_to_rgb,
     load_brand_kit,
-    load_json,
     load_project,
+    load_storyboard,
     probe_media_duration,
     resolve_safe_subpath,
     save_json,
     save_project,
     scene_content_hash,
+    scene_preview_hash,
     which_any,
 )
-from anatomy_library import is_reviewed, load_model
 from overlay import build_frame, caption_band_px, draw_text, has_anchored_callouts, line_height, wrap_px
-from storyboard_checks import SCALE_RE, STILL_SPECIALTIES, custom_script, scene_asset, scene_engines, validate_storyboard
+from storyboard_checks import SCALE_RE, STILL_SPECIALTIES, frame_notes, scene_asset, scene_engines, validate_storyboard
 
 # RGB pictures are converted with the BT.709 matrix that the output is tagged with (FFmpeg defaults to BT.601).
 YUV709 = "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p"
@@ -444,6 +450,8 @@ def render_remotion_scene(
         # Remotion's defaults give full-range colour (yuvj420p), which editors show wrongly and QA refuses.
         cmd += ["--color-space", "bt709", "--pixel-format", "yuv420p", "--jpeg-quality", "97", "--crf", "17", "--muted",
                 "--gop", str(int(project["video"]["fps"]))]
+    if not (remotion_dir / "node_modules" / ".remotion" / "chrome-headless-shell").exists() and find_headless_shell():
+        cmd += ["--browser-executable", str(find_headless_shell())]  # no download, which a closed network would refuse
     out_path.unlink(missing_ok=True)
     try:
         res = subprocess.run(cmd, cwd=str(remotion_dir), env=_quiet_npm_env(has_gpu), capture_output=True, text=True)
@@ -474,30 +482,24 @@ def _has_gpu_env(has_gpu: bool) -> dict[str, str]:
     env = os.environ.copy()
     if has_gpu:
         env.setdefault("MED_EDU_GL", "gpu")
+    browser = find_browser_binary() or find_headless_shell()
+    if browser:
+        env.setdefault("MED_EDU_BROWSER", browser)  # used when Playwright's own browser is not installed
     return env
 
 
 _METRES = {"nm": 1e-9, "um": 1e-6, "mm": 1e-3, "cm": 1e-2, "m": 1.0}
 
 
-def library_notes(scene: dict[str, Any]) -> tuple[str, ...]:
-    """What the picture must say about a library model: the credit that its licence asks for, and a missing review."""
-    library = load_model(scene.get("anatomy_model"))
-    if library is None:
-        return ()
-    return (library["credit"],) if is_reviewed(library) else (library["credit"], "Model not yet reviewed by a clinician")
-
-
 def threejs_job(
     scene: dict[str, Any], project: dict[str, Any], brand: dict[str, Any], project_dir: Path, out_path: Path, still: bool
 ) -> dict[str, Any]:
     """Lay out the title, labels and source for a 3D scene; the engine fills the picture area and draws the pointers."""
-    job: dict[str, Any] = {"scene_id": scene["scene_id"], "out_path": str(out_path), "still": still}
+    job: dict[str, Any] = {"scene_id": scene["scene_id"], "out_path": str(out_path), "still": still, "seconds": 1 if still else scene["duration_sec"]}
     if scene.get("frame") is not False:
         png = project_dir / "build" / f".frame_{scene['scene_id']}_{os.getpid()}.png"
-        preset_only = scene_asset(scene, project_dir) is None and custom_script(scene, project_dir, "mjs") is None
-        notes = library_notes(scene) if preset_only else ()
-        layout = build_frame(scene, project, brand, png, schematic=preset_only and not notes, model_notes=notes)
+        schematic, notes = frame_notes(scene, project, project_dir)
+        layout = build_frame(scene, project, brand, png, schematic=schematic, model_notes=notes)
         x, y, w, h = layout.media
         job.update(frame_png=str(png), media={"x": x, "y": y, "w": w, "h": h}, boxes=layout.boxes)
     match = SCALE_RE.match(str(scene.get("scale_bar") or ""))
@@ -508,28 +510,59 @@ def threejs_job(
     return job
 
 
-def render_threejs_batch(jobs: list[dict[str, Any]], project_dir: Path, has_gpu: bool) -> None:
-    """Render several scenes in one browser session, or two sessions side by side when the machine has room."""
+def render_threejs_batch(
+    jobs: list[dict[str, Any]], project_dir: Path, has_gpu: bool, on_result: Callable[[dict[str, Any]], None]
+) -> None:
+    """Render several scenes in one browser session, or two sessions side by side when the machine has room.
+
+    on_result gets {"scene_id", "seconds", "unpointed" or "error"} for each scene as soon as it is ready, in the calling thread.
+    """
     node_bin = which_any("node", "node.exe")
     script = SKILL_ROOT / "engine" / "threejs-anatomy" / "render_3d.mjs"
-    full = [j for j in jobs if not j.get("still")]
-    lanes = 2 if len(full) >= 2 and (os.cpu_count() or 2) >= 4 else 1
-    groups = [g for g in (jobs[i::lanes] for i in range(lanes)) if g]
-    procs = []
-    manifests = []
+    lanes = 2 if len([j for j in jobs if not j.get("still")]) >= 2 and (os.cpu_count() or 2) >= 4 else 1
+    groups: list[list[dict[str, Any]]] = [[] for _ in range(lanes)]
+    for job in sorted(jobs, key=lambda j: -float(j.get("seconds") or 1)):  # longest first, so that both sessions end together
+        min(groups, key=lambda g: sum(float(j.get("seconds") or 1) for j in g)).append(job)
+    procs: list[subprocess.Popen[str]] = []
+    manifests: list[Path] = []
+    results: queue.Queue[dict[str, Any] | None] = queue.Queue()
+
+    def read(proc: subprocess.Popen[str], group: list[dict[str, Any]]) -> None:
+        errs: list[str] = []
+        drain = threading.Thread(target=lambda: errs.append(proc.stderr.read() if proc.stderr else ""), daemon=True)
+        drain.start()
+        left = {j["scene_id"] for j in group}
+        for line in proc.stdout or ():
+            try:
+                row = json.loads(line)
+                left.discard(row["scene_id"])
+            except (ValueError, KeyError, TypeError):
+                continue
+            results.put(row)
+        proc.wait()
+        drain.join()
+        for sid in sorted(left):
+            results.put({"scene_id": sid, "error": _tail("".join(errs)) or f"the 3D engine stopped with code {proc.returncode}"})
+        results.put(None)
+
     try:
         for i, group in enumerate(groups):
             manifest = project_dir / "build" / f".threejs_batch_{os.getpid()}_{i}.json"
             save_json(manifest, {"jobs": group})
             manifests.append(manifest)
-            procs.append(subprocess.Popen(
+            proc = subprocess.Popen(
                 [str(node_bin), str(script), "--project", str(project_dir), "--batch", str(manifest)],
-                stderr=subprocess.PIPE, text=True, env=_has_gpu_env(has_gpu),
-            ))
-        errs = [p.communicate()[1] for p in procs]
-        for p, err in zip(procs, errs):
-            if p.returncode != 0:
-                raise RuntimeError(_tail(err) or f"the 3D engine stopped with code {p.returncode}")
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", env=_has_gpu_env(has_gpu),
+            )
+            procs.append(proc)
+            threading.Thread(target=read, args=(proc, group), daemon=True).start()
+        running = len(procs)
+        while running:
+            row = results.get()
+            if row is None:
+                running -= 1
+            else:
+                on_result(row)
     finally:
         for p in procs:
             if p.poll() is None:
@@ -539,6 +572,8 @@ def render_threejs_batch(jobs: list[dict[str, Any]], project_dir: Path, has_gpu:
         for j in jobs:
             if j.get("frame_png"):
                 Path(j["frame_png"]).unlink(missing_ok=True)
+            for half in Path(j["out_path"]).parent.glob(f"{Path(j['out_path']).stem}.part-*"):
+                half.unlink(missing_ok=True)
 
 
 def render_blender_scene(
@@ -597,7 +632,7 @@ def render_scene(
     if engine == "blender":
         render_blender_scene(scene, project, brand, project_dir, out_path, ffmpeg, still)
     else:
-        render_threejs_batch([threejs_job(scene, project, brand, project_dir, out_path, still)], project_dir, hw["has_gpu"])
+        raise RuntimeError("Three.js scenes are drawn together by render_threejs_batch")
     return "3d_viewport_still" if still else engine
 
 
@@ -626,10 +661,7 @@ def main() -> int:
         project = load_project(project_dir)
         brand = load_brand_kit(project_dir)
         sb_path = project_dir / "storyboard.json"
-        if not sb_path.exists():
-            print(f"ERROR: storyboard.json not found in {project_dir}", file=sys.stderr)
-            return 2
-        sb = load_json(sb_path)
+        sb = load_storyboard(project_dir)
     except (FileNotFoundError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
@@ -644,8 +676,8 @@ def main() -> int:
         for err in errors:
             print(f"  - {err}", file=sys.stderr)
         return 2
-    for warn in warnings:
-        print(f"[WARN] {warn}")
+    if warnings:
+        print(f"[NOTE] {len(warnings)} storyboard warning(s); storyboard_build.py lists them.")
 
     known_ids = {s["scene_id"] for s in scenes}
     target_ids = {s.strip() for s in args.scenes.split(",") if s.strip()} if args.scenes else None
@@ -667,111 +699,159 @@ def main() -> int:
     skipped_ids: list[str] = []
     for sc in selected:
         sid = sc["scene_id"]
-        new_hash = scene_content_hash(sc, project, project_dir)
+        new_hash = (scene_preview_hash if args.preview else scene_content_hash)(sc, project, project_dir)
         rel = (sc.get("preview_image") or f"build/previews/{sid}.png") if args.preview else f"build/chunks/{sid}.mp4"
         try:
             out_abs = resolve_safe_subpath(project_dir, rel)
         except ValueError as exc:
             print(f"ERROR: Scene {sid} has unsafe preview_image: {exc}", file=sys.stderr)
             return 2
-        fresh = (
-            not args.preview and not args.force and out_abs.exists()
-            and sc.get("rendered_hash") == new_hash and sc.get("render_status") == "rendered"
-            and (not sc.get("fallback_used") or sc.get("accept_fallback"))
-        )
+        if args.preview:
+            fresh = not args.force and out_abs.exists() and sc.get("preview_hash") == new_hash
+        else:
+            fresh = (
+                not args.force and out_abs.exists()
+                and sc.get("rendered_hash") == new_hash and sc.get("render_status") == "rendered"
+                and (not sc.get("fallback_used") or sc.get("accept_fallback"))
+            )
         if fresh:
             skipped_ids.append(sid)
         else:
             jobs.append((sc, out_abs, str(out_abs.relative_to(project_dir)), new_hash))
 
-    if not args.preview and jobs:
-        project["stage"] = "rendering"
-        save_project(project_dir, project)
+    if jobs:
+        # Forget the old picture first: a render that is stopped halfway must not leave a scene marked as finished.
+        for sc, *_ in jobs:
+            if args.preview:
+                sc["preview_hash"] = None
+            else:
+                sc.update(rendered_hash=None, render_status="pending")
+        if not args.preview:
+            project["stage"] = "rendering"
+            total = sum(float(sc["duration_sec"]) for sc, *_ in jobs)
+            print(f"[RENDER] {len(jobs)} scene(s), {total:g} s of video. If this is stopped, run it again: finished scenes are kept.", flush=True)
+        _save()
 
     remotion_dir = SKILL_ROOT / "engine" / "remotion-template"
     bundle: Path | None = None
-    done: dict[str, str] = {}
     problems: dict[str, str] = {}
     failed: list[str] = []
+    started, ready_sec = time.monotonic(), 0.0
+    todo_sec = sum(float(sc["duration_sec"]) for sc, *_ in jobs) or 1.0
+    Job = tuple[dict[str, Any], Path, str, str]
+
+    def _progress(sc: dict[str, Any]) -> str:
+        """'2 of 6, about 3 min left' from the video seconds that are ready."""
+        nonlocal ready_sec
+        ready_sec += float(sc["duration_sec"])
+        count = finished + len(failed)
+        left = (time.monotonic() - started) * (todo_sec - ready_sec) / ready_sec
+        more = "" if count >= len(jobs) else f", about {max(1, round(left / 60))} min left" if left >= 45 else ", under a minute left"
+        return f"{count} of {len(jobs)}{more}"
+
+    finished = 0
+
+    def _one(job: Job) -> tuple[str, str | None]:
+        """Return (engine, why a plain card was used instead)."""
+        sc, out_abs, _, _ = job
+        try:
+            engine = render_scene(sc, project, brand, project_dir, out_abs, hw, args.preview, bundle)
+            if engine == "remotion" and sc.get("fade_edges") and ffmpeg:
+                fade_finished_scene(sc, out_abs, ffmpeg, int(project["video"]["fps"]))
+            return engine, None
+        except EngineMissing as exc:
+            return _card(job, str(exc))
+        except RuntimeError as exc:
+            if not args.accept_fallback:
+                raise
+            return _card(job, str(exc))
+
+    def _card(job: Job, reason: str) -> tuple[str, str]:
+        sc, out_abs, _, _ = job
+        out_abs.parent.mkdir(parents=True, exist_ok=True)
+        if args.preview:
+            from storyboard_build import render_fallback_preview_still
+
+            render_fallback_preview_still(sc, project, brand, out_abs, project_dir)
+            return "pillow_preview", reason
+        render_motion_card_fallback(sc, project, brand, out_abs, ffmpeg)
+        return "text_card", reason
+
+    def _finish(job: Job, result: tuple[str, str | None], unpointed: list[str] | None = None) -> None:
+        nonlocal finished
+        sc, _, rel, new_hash = job
+        sid, (engine, reason) = sc["scene_id"], result
+        if reason:
+            problems[sid] = reason
+        if unpointed:
+            sc["unpointed_labels"] = unpointed
+            print(f"  [WARN] {sid}: no pointer for {', '.join(unpointed)} (cut away, out of view, or not in the model).")
+        else:
+            sc.pop("unpointed_labels", None)
+        finished += 1
+        if args.preview:
+            # A planning card is not a preview of the scene, so it never counts as one.
+            sc.update(preview_image=rel, preview_hash=None if reason else new_hash, preview_note=reason)
+            if not reason and sc.get("render_status", "pending") == "pending":
+                sc["render_status"] = "previewed"
+            said = f"[PREVIEW] {sid} -> {rel} ({engine})"
+        else:
+            sc.update(
+                content_hash=new_hash, rendered_hash=new_hash, render_status="rendered", chunk_path=rel,
+                render_engine=engine, fallback_used=bool(reason), accept_fallback=bool(reason and args.accept_fallback),
+            )
+            said = f"[RENDER] {sid} ready ({_progress(sc)})"
+        _save()  # before it is announced: a scene that is called ready must survive a stop
+        print(said, flush=True)
+
+    def _fail(job: Job, exc: BaseException | str) -> None:
+        sc = job[0]
+        failed.append(sc["scene_id"])
+        if not args.preview:
+            sc["render_status"] = "failed"
+            _progress(sc)
+        _save()
+        print(f"ERROR: Scene {sc['scene_id']} failed to render: {exc}", file=sys.stderr, flush=True)
+
     try:
         if mode == "motion_graphic" and len(jobs) > 1:
             bundle = build_remotion_bundle(remotion_dir, _quiet_npm_env(hw["has_gpu"]))
+        three: dict[str, Job] = {}
         if mode == "3d_anatomy":
             batch = []
-            for sc, out_abs, _, _ in jobs:
+            for job in jobs:
+                sc = job[0]
                 try:
                     if pick_3d_engine(sc, project) == "threejs":
-                        batch.append(threejs_job(sc, project, brand, project_dir, out_abs, args.preview))
-                except (EngineMissing, ValueError):
+                        batch.append(threejs_job(sc, project, brand, project_dir, job[1], args.preview))
+                        three[sc["scene_id"]] = job
+                except EngineMissing:
                     pass  # reported below, for this scene alone
-            if len(batch) >= 2:
-                print(f"[RENDER] Batching {len(batch)} Three.js 3D scene(s) ...")
+                except ValueError as exc:
+                    three[sc["scene_id"]] = job
+                    _fail(job, exc)
+
+            def _drawn(row: dict[str, Any]) -> None:
+                job = three[row["scene_id"]]
+                sc, out_abs, _, _ = job
                 try:
-                    render_threejs_batch(batch, project_dir, hw["has_gpu"])
-                    done = {j["scene_id"]: "3d_viewport_still" if args.preview else "threejs" for j in batch}
-                except RuntimeError as exc:
-                    print(f"  Batch stopped ({exc}); drawing the scenes one by one.")
+                    if row.get("error"):
+                        if not args.accept_fallback:
+                            raise RuntimeError(row["error"])
+                        return _finish(job, _card(job, row["error"]))
+                    if sc.get("fade_edges") and not args.preview:
+                        fade_finished_scene(sc, out_abs, ffmpeg, int(project["video"]["fps"]))
+                    _finish(job, ("3d_viewport_still" if args.preview else "threejs", None), row.get("unpointed"))
+                except Exception as exc:  # one bad scene must not lose the others
+                    _fail(job, exc)
 
-        def _one(job: tuple[dict[str, Any], Path, str, str]) -> tuple[str, str | None]:
-            """Return (engine, why a plain card was used instead)."""
-            sc, out_abs, _, _ = job
-            sid = sc["scene_id"]
-            if sid in done:
-                if sc.get("fade_edges") and not args.preview:
-                    fade_finished_scene(sc, out_abs, ffmpeg, int(project["video"]["fps"]))
-                return done[sid], None
-            if not args.preview:
-                print(f"[RENDER] {sid} ({mode}, {sc['duration_sec']}s) ...")
-            try:
-                engine = render_scene(sc, project, brand, project_dir, out_abs, hw, args.preview, bundle)
-                if engine in {"remotion", "threejs"} and sc.get("fade_edges") and ffmpeg:
-                    fade_finished_scene(sc, out_abs, ffmpeg, int(project["video"]["fps"]))
-                return engine, None
-            except EngineMissing as exc:
-                reason = str(exc)
-            except RuntimeError as exc:
-                if not args.accept_fallback:
-                    raise
-                reason = str(exc)
-            if args.preview:
-                from storyboard_build import render_fallback_preview_still
-
-                render_fallback_preview_still(sc, project, brand, out_abs, project_dir)
-                return "pillow_preview", reason
-            render_motion_card_fallback(sc, project, brand, out_abs, ffmpeg)
-            return "text_card", reason
-
-        def _finish(job: tuple[dict[str, Any], Path, str, str], result: tuple[str, str | None]) -> None:
-            sc, _, rel, new_hash = job
-            sid, (engine, reason) = sc["scene_id"], result
-            if reason:
-                problems[sid] = reason
-            if args.preview:
-                sc["preview_image"], sc["preview_hash"] = rel, new_hash
-                if sc.get("render_status", "pending") == "pending":
-                    sc["render_status"] = "previewed"
-                print(f"[PREVIEW] {sid} -> {rel} ({engine})")
-            else:
-                sc.update(
-                    content_hash=new_hash, rendered_hash=new_hash, render_status="rendered", chunk_path=rel,
-                    render_engine=engine, fallback_used=bool(reason),
-                )
-                if reason and args.accept_fallback:
-                    sc["accept_fallback"] = True
-            _save()
-
-        def _fail(job: tuple[dict[str, Any], Path, str, str], exc: BaseException) -> None:
-            sc = job[0]
-            failed.append(sc["scene_id"])
-            if not args.preview:
-                sc["render_status"] = "failed"
-            _save()
-            print(f"ERROR: Scene {sc['scene_id']} failed to render: {exc}", file=sys.stderr)
+            if batch:
+                render_threejs_batch(batch, project_dir, hw["has_gpu"], _drawn)
 
         max_workers = args.workers if args.workers > 0 else min(4, max(1, hw["cpu_count"] // 2))
         workers = max_workers if mode in {"still_image", "broll_clip"} else 1
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = {pool.submit(_one, job): job for job in jobs}
+            futures = {pool.submit(_one, job): job for job in jobs if job[0]["scene_id"] not in three}
             for fut in as_completed(futures):
                 try:
                     _finish(futures[fut], fut.result())
@@ -792,7 +872,8 @@ def main() -> int:
         print(f"{len(failed)} scene(s) failed: {', '.join(sorted(failed))}", file=sys.stderr)
         return 1
     if args.preview:
-        print(f"Preview generation complete: {len(jobs)} scene still(s) written.")
+        kept = f", {len(skipped_ids)} unchanged and kept" if skipped_ids else ""
+        print(f"Preview generation complete: {len(jobs)} scene still(s) written{kept}.")
         return 0
     if skipped_ids:
         shown = ", ".join(skipped_ids[:8]) + (f" ... (+{len(skipped_ids) - 8})" if len(skipped_ids) > 8 else "")

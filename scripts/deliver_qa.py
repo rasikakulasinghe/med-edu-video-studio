@@ -5,15 +5,20 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import os
 import re
-import shutil
 import subprocess
 import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+from anatomy_library import is_reviewed, load_model
 from common import (
     SILENCE_DB,
+    TTS_PROVIDERS,
     VOICE_MODES,
     approval_problem,
     audio_peak_db,
@@ -68,81 +73,100 @@ def measure_lufs(ffmpeg: str, mp4: Path) -> float | None:
     return float(matches[-1]) if matches else None
 
 
-def build_contact_sheet(ffmpeg: str, mp4: Path, duration: float, out_jpg: Path, cols: int = 3, rows: int = 2) -> tuple[int, int]:
+def sample_times(scenes: list[dict[str, Any]], duration: float, least: int = 6) -> list[tuple[str, float]]:
+    """(name, second) of the frames to look at: every scene is in the sheet, late enough that its labels have arrived."""
+    per = max(1, math.ceil(least / max(1, len(scenes))))
+    out: list[tuple[str, float]] = []
+    start = 0.0
+    for sc in scenes:
+        length = float(sc["duration_sec"])
+        for i in range(per):
+            at = start + length * (0.8 if per == 1 else 0.15 + 0.7 * i / (per - 1))
+            out.append((str(sc["scene_id"]), round(max(0.0, min(at, duration - 0.1)), 2)))
+        start += length
+    return out
+
+
+def build_contact_sheet(ffmpeg: str, mp4: Path, frames: list[tuple[str, float]], out_jpg: Path) -> tuple[int, list[str]]:
+    """Save one picture with a frame for every entry. Returns the number of frames and the names of the near-black ones."""
     try:
-        from PIL import Image, ImageDraw
+        from PIL import Image, ImageDraw, ImageStat
     except ImportError:
-        return 0, 0
+        return 0, []
 
-    total = cols * rows
-    tmp_dir = out_jpg.parent / "_qa_frames"
-    tmp_dir.mkdir(parents=True, exist_ok=True)
-    thumbs: list[tuple[float, Image.Image]] = []
-    black_frames = 0
+    out_jpg.parent.mkdir(parents=True, exist_ok=True)
+    small = len(frames) > 24
+    cols = 3 if len(frames) <= 12 else 4 if not small else 6
 
-    try:
-        safe_dur = max(0.2, duration)
-        timestamps = [max(0.0, min(max(0.0, safe_dur - 0.1), safe_dur * (i + 0.5) / total)) for i in range(total)]
+    def grab(item: tuple[int, tuple[str, float]]) -> Any:
+        i, (_, t) = item
+        fp = Path(tmp) / f"f_{i:03d}.png"
+        subprocess.run([ffmpeg, "-y", "-v", "error", "-ss", f"{t:.2f}", "-i", str(mp4), "-frames:v", "1", str(fp)], check=False)
+        if not fp.exists():
+            return None
+        with Image.open(fp) as raw:
+            im = raw.convert("RGB")
+        im.thumbnail((320, 320) if small else (480, 480))
+        return im
 
-        # Fast single-pass extraction via fps filter; falls back to per-timestamp seek for ultra-short clips
-        sample_rate = max(0.05, total / safe_dur)
-        pattern = str(tmp_dir / "batch_%02d.png")
-        subprocess.run(
-            [
-                ffmpeg, "-y", "-v", "error", "-i", str(mp4),
-                "-vf", f"fps={sample_rate:.6f}",
-                "-frames:v", str(total), pattern,
-            ],
-            check=False,
-        )
-        batch_files = sorted(tmp_dir.glob("batch_*.png"))
-        frame_pairs: list[tuple[float, Path]] = []
-        if len(batch_files) >= max(2, total - 1):
-            for idx, fp in enumerate(batch_files[:total]):
-                t = timestamps[min(idx, len(timestamps) - 1)]
-                frame_pairs.append((t, fp))
-        else:
-            for i, t in enumerate(timestamps):
-                fp = tmp_dir / f"f_{i:02d}.png"
-                subprocess.run(
-                    [ffmpeg, "-y", "-v", "error", "-ss", f"{t:.2f}", "-i", str(mp4), "-frames:v", "1", str(fp)],
-                    check=False,
-                )
-                if not fp.exists():
-                    subprocess.run(
-                        [ffmpeg, "-y", "-v", "error", "-i", str(mp4), "-frames:v", "1", str(fp)],
-                        check=False,
-                    )
-                if fp.exists():
-                    frame_pairs.append((t, fp))
-
-        for t, fp in frame_pairs:
-            with Image.open(fp) as raw_im:
-                im = raw_im.convert("RGB")
-            small = im.resize((32, 18))
-            pixels = list(small.get_flattened_data() if hasattr(small, "get_flattened_data") else small.getdata())
-            avg_luma = sum(0.299 * r + 0.587 * g + 0.114 * b for r, g, b in pixels) / max(1, len(pixels))
-            if avg_luma < 4.0:
-                black_frames += 1
-            im.thumbnail((480, 480))
-            thumbs.append((t, im))
-    finally:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-
+    with tempfile.TemporaryDirectory(prefix="med_edu_qa_") as tmp, ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 2)) as pool:
+        pictures = list(pool.map(grab, enumerate(frames)))
+    thumbs = [(name, t, im) for (name, t), im in zip(frames, pictures) if im is not None]
     if not thumbs:
-        return 0, 0
-    tw, th = thumbs[0][1].size
+        return 0, []
+    dark = [f"{name} ({t:.1f} s)" for name, t, im in thumbs if ImageStat.Stat(im.convert("L")).mean[0] < 4.0]
+    tw, th = thumbs[0][2].size
+    rows = math.ceil(len(thumbs) / cols)
     sheet = Image.new("RGB", (cols * tw, rows * (th + 26)), (10, 14, 22))
     draw = ImageDraw.Draw(sheet)
     font = load_ttf_font(15, bold=True)
-    for idx, (t, im) in enumerate(thumbs):
+    for idx, (name, t, im) in enumerate(thumbs):
         r, c = divmod(idx, cols)
         x, y = c * tw, r * (th + 26)
         sheet.paste(im, (x, y + 26))
-        draw.text((x + 10, y + 4), f"t = {t:.1f}s", fill=(56, 189, 248), font=font)
-    out_jpg.parent.mkdir(parents=True, exist_ok=True)
+        draw.text((x + 10, y + 4), f"{name}   t = {t:.1f}s", fill=(56, 189, 248), font=font)
     sheet.save(out_jpg, quality=88)
-    return len(thumbs), black_frames
+    return len(thumbs), dark
+
+
+def write_credits(project: dict[str, Any], scenes: list[dict[str, Any]], project_dir: Path) -> Path:
+    """output/credits.md: everything that has to go with the clip when it is published, in one file."""
+    lines = [f"# Sources and credits: {project['title']}", "", "For medical education only.", "", "## Sources by scene", ""]
+    lines += [f"- {s['scene_id']} {s['title']}: {s.get('citation_tag') or 'no source given'}" for s in scenes]
+    models: dict[str, list[str]] = {}
+    for s in scenes:
+        if s.get("anatomy_model") and load_model(s["anatomy_model"]):
+            models.setdefault(s["anatomy_model"], []).append(s["scene_id"])
+    if models:
+        lines += ["", "## 3D models", ""]
+        for name, where in models.items():
+            info = load_model(name)
+            review = info["review"]
+            state = f"reviewed by {review['reviewer']} on {review['date']}" if is_reviewed(info) else "NOT YET REVIEWED by a clinician"
+            lines.append(f"- {info['title']} ({', '.join(where)}): {info['credit']}. {info['source']['url']}. {info['licence']['url']}. {state}.")
+    drawn = [s["scene_id"] for s in scenes if s.get("anatomy_preset") and project["video"]["mode"] == "3d_anatomy"]
+    if drawn:
+        lines += ["", f"Schematic model, not to scale: {', '.join(drawn)}."]
+    removed = [f"{s['scene_id']} ({', '.join(map(str, s['hide_structures']))})" for s in scenes if s.get("hide_structures")]
+    if removed:
+        lines += ["", f"Structures left out of the picture: {'; '.join(removed)}."]
+    cards = [s["scene_id"] for s in scenes if s.get("fallback_used")]
+    if cards:
+        lines += ["", f"Plain text card instead of the planned picture: {', '.join(cards)}."]
+    log = project_dir / "assets_license.md"
+    used = [str(s.get("asset_path")) for s in scenes if s.get("asset_path")]
+    rows = [ln for ln in log.read_text(encoding="utf-8").splitlines() if ln.startswith("| `")] if log.exists() else []
+    rows = [ln for ln in rows if any(f"`{u}`" in ln for u in used)]
+    if rows:
+        lines += ["", "## Images, footage and models from files", "", "| Scene | File | From | Licence | Credit |", "| :--- | :--- | :--- | :--- | :--- |", *rows]
+    unlisted = [u for u in dict.fromkeys(used) if not any(f"`{u}`" in ln for ln in rows)]
+    if unlisted:
+        lines += ["", f"No licence recorded for: {', '.join(unlisted)}."]
+    if project["audio"].get("sound_mode") in VOICE_MODES and project["audio"].get("tts_provider") in TTS_PROVIDERS:
+        lines += ["", f"Voice: computer generated ({project['audio']['tts_provider']})."]
+    path = project_dir / "output" / "credits.md"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
 
 
 def main() -> int:
@@ -338,9 +362,12 @@ def main() -> int:
                 warnings.append(f"Subtitles: {len(lines) - 8} more check(s) in build/subtitle_checks.txt.")
 
     sheet_path = project_dir / "build" / "contact_sheet_final.jpg"
-    sampled, black_frames = build_contact_sheet(ffmpeg, final_mp4, actual_dur, sheet_path)
-    if black_frames > 0:
-        warnings.append(f"Detected {black_frames}/{sampled} near-black sampled frame(s); visually verify contact sheet.")
+    sampled, dark = build_contact_sheet(ffmpeg, final_mp4, sample_times(scenes, actual_dur), sheet_path)
+    if dark:
+        warnings.append(f"Almost black: {', '.join(dark)}. Look at the contact sheet.")
+    for sc in scenes:
+        if sc.get("unpointed_labels"):
+            warnings.append(f"{sc['scene_id']}: no pointer for {', '.join(sc['unpointed_labels'])}. Check that the label is still true.")
 
     capcut_summary = "PASS" if not capcut_issues else f"ISSUES ({len(capcut_issues)})"
     print("=== med-edu-video-studio QA Report ===")
@@ -350,7 +377,7 @@ def main() -> int:
     print(f"  Audio      : {sound_mode}" + (f" ({lufs:.1f} LUFS)" if lufs is not None else ""))
     print(f"  Subtitles  : {sub_mode}")
     print(f"  WCAG Text  : {ratio:.2f}:1 | Accent: {accent_ratio:.2f}:1")
-    print(f"  Sheet      : {sheet_path} ({sampled} frames, {black_frames} dark)")
+    print(f"  Sheet      : {sheet_path} ({sampled} frames of {len(scenes)} scenes, {len(dark)} dark)")
 
     for w in warnings:
         print(f"  [WARN] {w}")
@@ -363,6 +390,7 @@ def main() -> int:
 
     project["stage"] = "qa_passed"
     save_project(project_dir, project)
+    print(f"  Credits    : {write_credits(project, scenes, project_dir)}")
     print("QA RESULT: PASS" + (" (with warnings)" if warnings else ""))
     return 0
 

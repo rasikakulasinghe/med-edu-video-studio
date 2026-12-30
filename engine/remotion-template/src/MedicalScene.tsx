@@ -75,10 +75,16 @@ export const MedicalScene: React.FC<MedicalSceneProps> = ({
       }
       const boxes = [card.current, ...Array.from(card.current.querySelectorAll<HTMLElement>("[data-fit]"))];
       const over = boxes.find((n) => n.clientHeight > 0 && (n.scrollHeight > n.clientHeight + 2 || n.scrollWidth > n.clientWidth + 2));
+      // Words inside a drawing have no box of their own, so they are compared with the drawing.
+      const room = area.current?.getBoundingClientRect();
+      const cut = room && Array.from(area.current!.querySelectorAll<SVGTextElement>("svg text")).find((n) => {
+        const r = n.getBoundingClientRect();
+        return r.width > 0 && (r.left < room.left - 3 || r.right > room.right + 3 || r.top < room.top - 3 || r.bottom > room.bottom + 3);
+      });
       const small = area.current && box && box.h < height * 0.3;
-      if (!over && !small) return continueRender(wait);
+      if (!over && !cut && !small) return continueRender(wait);
       if (k > 0.68) return setK(k - 0.04);
-      cancelRender(new Error(`Scene ${sceneId}: the text does not fit on the slide${over ? ` ("${(over.textContent || "").slice(0, 60)}")` : ""}. Shorten it or split the scene.`));
+      cancelRender(new Error(`Scene ${sceneId}: the text does not fit on the slide${over || cut ? ` ("${((over || cut)!.textContent || "").slice(0, 60)}")` : ""}. Shorten it or split the scene.`));
     });
     return () => { live = false; };
   }, [k, box, wait, sceneId, height]);

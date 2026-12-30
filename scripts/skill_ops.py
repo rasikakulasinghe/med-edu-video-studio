@@ -12,6 +12,7 @@ Composable modifiers: --json, --dry-run, --offline, --force, --all, --live-engin
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import platform
@@ -36,6 +37,7 @@ from common import (
     delivery_fingerprint,
     detect_hardware,
     find_browser_binary,
+    find_headless_shell,
     font_files,
     lint_storyboard_pedagogy,
     load_brand_kit,
@@ -51,6 +53,7 @@ from common import (
     voice_problem,
     which_any,
 )
+from storyboard_build import has_real_preview
 from storyboard_checks import GRAPHIC_TYPES, validate_storyboard
 
 REPO_SLUG = "rasikakulasinghe/med-edu-video-studio"
@@ -208,7 +211,7 @@ def _os_remediation_hints(missing_core: list[str], missing_opt: list[str], missi
             hints.append("Windows      : winget install Gyan.FFmpeg Python.Python.3.12 && pip install pillow")
         else:
             hints.append("Ubuntu/Debian: sudo apt-get update && sudo apt-get install -y ffmpeg python3-pil")
-    if "remotion_node_modules" in missing_opt or "threejs_node_modules" in missing_opt:
+    if "remotion_node_modules" in missing_opt or "threejs_node_modules" in missing_opt or "threejs_browser" in missing_opt:
         hints.append(f"Node engines : python3 {SKILL_ROOT / 'scripts' / 'skill_ops.py'} --install")
     if "node" in missing_opt or "npm" in missing_opt:
         if sys_name == "darwin":
@@ -234,6 +237,15 @@ def _os_remediation_hints(missing_core: list[str], missing_opt: list[str], missi
 # ---------------------------------------------------------------------------
 # 1. --doctor
 # ---------------------------------------------------------------------------
+def _playwright_browser() -> bool:
+    """True when the browser that this version of Playwright starts is on the disk."""
+    folder, node = SKILL_ROOT / "engine" / "threejs-anatomy", which_any("node", "node.exe")
+    if not node or not (folder / "node_modules" / "playwright").exists():
+        return False
+    res = _run_capture([node, "-e", "console.log(require('playwright').chromium.executablePath())"], cwd=folder, timeout=20)
+    return bool(res and res.returncode == 0 and res.stdout.strip() and Path(res.stdout.strip()).exists())
+
+
 def cmd_doctor(args: argparse.Namespace) -> int:
     hw = detect_hardware()
     version = read_skill_version()
@@ -263,15 +275,14 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
     py_mods: dict[str, bool] = {}
     for mod in ("PIL", "faster_whisper", "whisper", "kokoro", "soundfile"):
-        try:
-            __import__(mod)
-            py_mods[mod] = True
-        except Exception:
-            py_mods[mod] = False
+        # Only looked up: importing the speech packages takes many seconds.
+        py_mods[mod] = importlib.util.find_spec(mod) is not None
 
     remotion_ready = (SKILL_ROOT / "engine" / "remotion-template" / "node_modules" / "@remotion").exists()
     three_ready = (SKILL_ROOT / "engine" / "threejs-anatomy" / "node_modules" / "three").exists()
     pw_ready = (SKILL_ROOT / "engine" / "threejs-anatomy" / "node_modules" / "playwright").exists()
+
+    browser_ready = bool(chrome_bin or find_headless_shell() or _playwright_browser())
 
     ttf_path = next(iter(font_files()), None)
     disk = shutil.disk_usage(SKILL_ROOT)
@@ -295,7 +306,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         missing_opt.append("node")
     if not npm_bin:
         missing_opt.append("npm")
-    if not chrome_bin:
+    if not browser_ready:
         missing_opt.append("chrome/chromium")
     if not blender_bin:
         missing_opt.append("blender")
@@ -303,6 +314,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         missing_opt.append("remotion_node_modules")
     if not (three_ready and pw_ready):
         missing_opt.append("threejs_node_modules")
+    elif not browser_ready:
+        missing_opt.append("threejs_browser")
 
     missing_py = [m for m in ("faster_whisper", "kokoro") if not py_mods[m]]
 
@@ -348,7 +361,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         },
         "engines": {
             "remotion_template": {"ready": remotion_ready},
-            "threejs_anatomy": {"ready": three_ready and pw_ready, "three": three_ready, "playwright": pw_ready},
+            "threejs_anatomy": {"ready": three_ready and pw_ready and browser_ready, "three": three_ready, "playwright": pw_ready, "browser": browser_ready},
             "blender_bpy": {"ready": bool(blender_bin)},
         },
         "python_modules": py_mods,
@@ -384,7 +397,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         f"  [{'OK' if chrome_bin else 'ABSENT':<7}] chrome/edge      -> {chrome_bin or 'not found'}",
         f"  [{'OK' if blender_bin else 'ABSENT':<7}] blender (3D)     -> {payload['optional_tools']['blender']['version'] or 'not found'}",
         f"  [{'READY' if remotion_ready else 'NOT SET':<7}] remotion engine  -> engine/remotion-template/node_modules",
-        f"  [{'READY' if (three_ready and pw_ready) else 'NOT SET':<7}] three.js engine  -> three={'OK' if three_ready else 'NO'}, playwright={'OK' if pw_ready else 'NO'}",
+        f"  [{'READY' if (three_ready and pw_ready and browser_ready) else 'NOT SET':<7}] three.js engine  -> three={'OK' if three_ready else 'NO'}, playwright={'OK' if pw_ready else 'NO'}, browser={'OK' if browser_ready else 'NO'}",
         "",
         "Python Speech/Audio & Typography:",
         f"  Modules : faster_whisper={'OK' if py_mods['faster_whisper'] else 'absent'}, whisper={'OK' if py_mods['whisper'] else 'absent'}, kokoro={'OK' if py_mods['kokoro'] else 'absent'}",
@@ -698,6 +711,23 @@ def cmd_install(args: argparse.Namespace) -> int:
             actions.append({"engine": rel, "status": "failed", "error": err_msg})
             errors.append(f"{rel}: {err_msg}")
 
+    # npm brings the drawing library but not the browser that it draws with.
+    if (SKILL_ROOT / "engine/threejs-anatomy/node_modules/playwright").exists() and not (find_browser_binary() or find_headless_shell() or _playwright_browser()):
+        npx = which_any("npx.cmd", "npx")
+        command = [str(npx), "playwright", "install", "--only-shell", "chromium"]
+        if args.dry_run or not npx:
+            actions.append({"engine": "browser for 3D", "status": "planned" if npx else "skipped_no_npx", "command": " ".join(command)})
+        else:
+            print("Installing the browser that draws 3D scenes ...", file=sys.stderr if args.json else sys.stdout)
+            res = _run_capture(command, cwd=SKILL_ROOT / "engine" / "threejs-anatomy", timeout=600)
+            ok = bool(res and res.returncode == 0)
+            actions.append({"engine": "browser for 3D", "status": "installed" if ok else "failed"})
+            if not ok:
+                errors.append(
+                    "browser for 3D: the download failed" + (f" ({(res.stderr or res.stdout).strip()[-200:]})" if res else "")
+                    + ". Allow cdn.playwright.dev on this network, or install Chrome or Edge."
+                )
+
     missing_core: list[str] = []
     if not which_any("ffmpeg", "ffmpeg.exe"):
         missing_core.append("ffmpeg")
@@ -826,7 +856,9 @@ def _inspect_project_state(project_dir: Path) -> dict[str, Any]:
     if not scenes:
         next_step = "Write storyboard.json and run render_orchestrator.py --preview + storyboard_build.py"
     elif approval:
-        if counts["previewed"] < len(scenes) and counts["rendered_fresh"] < len(scenes):
+        if not gates.get("idea_approved"):
+            next_step = f'Gate 1 is open: ask which idea to use, then storyboard_build.py {project_dir} --idea "<the picked idea>"'
+        elif any(not has_real_preview(s, project, project_dir) for s in scenes) and counts["rendered_fresh"] < len(scenes):
             next_step = f"Generate Gate 2 previews: render_orchestrator.py {project_dir} --preview && storyboard_build.py {project_dir}"
         else:
             next_step = f"Await Gate 2 user approval, then run: storyboard_build.py {project_dir} --approve"
@@ -1079,9 +1111,9 @@ def cmd_clean(args: argparse.Namespace) -> int:
                 if item not in targets:
                     targets.append(item)
     if args.all and (build_dir / "voice_parts").is_dir():
-        targets.extend(sorted((build_dir / "voice_parts").glob("*.wav")))
+        targets.extend(sorted(p for p in (build_dir / "voice_parts").iterdir() if p.suffix in {".wav", ".json"}))
     if args.all:
-        for fname in ("voice.wav", "words.json"):
+        for fname in ("voice.wav", "words.json", "voice_timing.txt"):
             f = build_dir / fname
             if f.is_file() and f not in targets:
                 targets.append(f)

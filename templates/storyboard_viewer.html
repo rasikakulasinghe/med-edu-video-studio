@@ -184,7 +184,9 @@
   table.compact th { background: var(--surface-alt); color: var(--accent); font-size: 0.75rem; text-transform: uppercase; }
   table.compact img { width: 150px; border-radius: 6px; border: 1px solid var(--border); }
   .hidden { display: none; }
-  #toast {
+      .notices:not(:empty) { background: var(--surface, #131f33); border-left: 4px solid #f59e0b; border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; }
+    .notices ul { margin: 6px 0 0; padding-left: 20px; }
+#toast {
     position: fixed;
     bottom: 20px;
     right: 20px;
@@ -209,10 +211,12 @@
   <div class="controls">
     <button id="btn-cards" class="active" data-view="cards">Cards (Image + Text)</button>
     <button id="btn-table" data-view="table">Compact Table</button>
-    <button id="btn-copy" class="primary">Copy Approval / Edit Summary</button>
+    <button id="btn-all">Approve all scenes</button>
+    <button id="btn-copy" class="primary">Copy my review</button>
   </div>
 </header>
 <main>
+  <div id="notices" class="notices"></div>
   <div class="timeline-bar" id="timeline"></div>
   <div id="view-cards" class="cards"></div>
   <div id="view-table" class="hidden"></div>
@@ -301,17 +305,21 @@ function fallbackCopy(text) {
 
 function copyReviewSummary() {
   const lines = [`Storyboard Review — ${STORYBOARD.title}`];
-  let revisions = 0;
+  let revisions = 0, open = 0;
   for (const sc of STORYBOARD.scenes) {
-    const st = reviewState[sc.scene_id] || { status: "approved", note: "" };
+    const st = reviewState[sc.scene_id] || { status: "pending", note: "" };
     if (st.status === "revise" || st.note.trim()) {
       revisions++;
       lines.push(`- [EDIT] ${sc.scene_id} (${sc.title}): ${st.note || "Needs revision"}`);
-    } else {
+    } else if (st.status === "approved") {
       lines.push(`- [OK] ${sc.scene_id} (${sc.title})`);
+    } else {
+      open++;
+      lines.push(`- [NOT REVIEWED] ${sc.scene_id} (${sc.title})`);
     }
   }
-  lines.push(revisions === 0 ? "\nDecision: APPROVED — proceed to final MP4 render." : `\nDecision: ${revisions} scene(s) need edits before final render.`);
+  lines.push(revisions ? `\nDecision: ${revisions} scene(s) need edits before the final render.`
+    : open ? `\nDecision: NOT APPROVED YET. ${open} scene(s) not reviewed.` : "\nDecision: APPROVED. Make the final video.");
   const text = lines.join("\n");
   if (navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(text)
@@ -339,8 +347,20 @@ function renderHeader() {
     .map(p => `<span class="pill ${p.cls}">${esc(p.text)}</span>`).join("");
 }
 
+function renderNotices() {
+  const plans = STORYBOARD.scenes.filter(sc => !sc.preview_hash).map(sc => sc.scene_id);
+  const rows = [
+    ...(plans.length ? [`Planning card only, not a real picture: ${plans.join(", ")}`] : []),
+    ...((STORYBOARD.not_asked || []).length ? [`Chosen for you, tell me to change any: ${STORYBOARD.not_asked.join("; ")}`] : []),
+    ...(STORYBOARD.pedagogy_warnings || []),
+  ];
+  document.getElementById("notices").innerHTML = rows.length
+    ? `<strong>Please check</strong><ul>${rows.map(r => `<li>${esc(r)}</li>`).join("")}</ul>` : "";
+}
+
 function renderAll() {
   renderHeader();
+  renderNotices();
   const total = Math.max(1, STORYBOARD.total_duration_sec);
   document.getElementById("timeline").innerHTML = STORYBOARD.scenes.map(sc => {
     const sid = esc(sc.scene_id);
@@ -370,7 +390,8 @@ function renderAll() {
           <h2>${esc(sc.title)}${sc.chapter ? ` <span style="color:var(--muted);font-weight:400">· ${esc(sc.chapter)}</span>` : ""}</h2>
           ${sc.citation_tag ? `<span class="pill warn">${esc(sc.citation_tag)}</span>` : ""}
         </div>
-        <div class="field"><div class="label">Narration / On-Screen Script</div><div class="box">${esc(sc.narration || sc.on_screen_text || "—")}</div></div>
+        <div class="field"><div class="label">Narration</div><div class="box">${esc(sc.narration || "—")}</div></div>
+        ${sc.on_screen_text ? `<div class="field"><div class="label">Text on screen</div><div class="box">${esc(sc.on_screen_text)}</div></div>` : ""}
         <div class="field"><div class="label">Clinical Teaching Objective</div><div class="box">${esc(sc.clinical_teaching_point || "—")}</div></div>
         <div class="field"><div class="label">Visual Directive (${esc(sc.engine_override || STORYBOARD.video.mode)})</div><div class="box">${esc(sc.visual_directive)}</div></div>
         ${callouts ? `<div class="field"><div class="label">Anatomical / Clinical Callouts</div><div class="chips">${callouts}</div></div>` : ""}
@@ -391,7 +412,7 @@ function renderAll() {
       <td><strong>${esc(sc.scene_id)}</strong><br/>${esc(sc.title)}</td>
       <td>${safeImg ? `<img src="${esc(safeImg)}" alt="${esc(sc.scene_id)}" />` : "—"}</td>
       <td>${fmtTime(sc.start_sec)}–${fmtTime(sc.start_sec + sc.duration_sec)}<br/>(${esc(sc.duration_sec)}s)</td>
-      <td>${esc(sc.narration || sc.on_screen_text || "—")}</td>
+      <td>${esc([sc.narration, sc.on_screen_text && `On screen: ${sc.on_screen_text}`].filter(Boolean).join(" / ") || "—")}</td>
       <td>${esc(sc.visual_directive)}<br/><em>${esc((sc.callouts || []).join(" · "))}</em></td>
       <td>${esc(sc.citation_tag || "—")}</td>
     </tr>`;
@@ -402,6 +423,14 @@ document.addEventListener("click", (ev) => {
   const viewBtn = ev.target.closest("[data-view]");
   if (viewBtn) {
     setView(viewBtn.dataset.view);
+    return;
+  }
+  if (ev.target.closest("#btn-all")) {
+    for (const sc of STORYBOARD.scenes) {
+      const st = reviewState[sc.scene_id] || { status: "pending", note: "" };
+      if (st.status !== "revise") reviewState[sc.scene_id] = { ...st, status: "approved" };
+    }
+    renderAll();
     return;
   }
   if (ev.target.closest("#btn-copy")) {

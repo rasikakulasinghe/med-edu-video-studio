@@ -17,9 +17,11 @@ import math
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import wave
 from pathlib import Path
 from typing import Any, Callable
@@ -30,11 +32,12 @@ sys.path.insert(0, str(SCRIPTS))
 
 import anatomy_library  # noqa: E402
 import audio_pipeline  # noqa: E402
+import common  # noqa: E402
+import overlay  # noqa: E402
 from anatomy_library import is_reviewed, load_model, lookup, model_names, plain  # noqa: E402
 from clinical_glossary import apply_spelling, correct_text_with_glossary  # noqa: E402
 from common import approval_problem, audio_peak_db, load_json, probe_media_duration, save_json, scene_content_hash  # noqa: E402
-from render_orchestrator import library_notes  # noqa: E402
-from storyboard_checks import ORGAN_PRESETS, check_graphic, validate_storyboard  # noqa: E402
+from storyboard_checks import ORGAN_PRESETS, check_graphic, library_notes, validate_storyboard  # noqa: E402
 
 
 def cli(script: str, *args: Any, rc: int | None = 0) -> str:
@@ -62,9 +65,14 @@ def render_without_node(p: Path, *args: str) -> str:
 
 def new_project(root: Path, name: str, mode: str, scenes: list[dict[str, Any]], *options: str) -> Path:
     p = root / name
-    cli("project_init.py", p, "--title", name, "--mode", mode, "--resolution", "720p", "--subtitles", "off", "--sound", "silent", *options)
+    cli("project_init.py", p, "--title", name, "--mode", mode, "--resolution", "720p", "--subtitles", "off", "--sound", "silent", "--idea", "Test", *options)
     write_scenes(p, scenes)
     return p
+
+
+def approve(p: Path, rc: int = 0) -> str:
+    """Approve as a user who was shown planning cards, so that the check needs no drawing engine."""
+    return cli("storyboard_build.py", p, "--approve", "--without-previews", rc=rc)
 
 
 def write_scenes(p: Path, scenes: list[dict[str, Any]]) -> None:
@@ -213,6 +221,87 @@ def test_library_sign_off_belongs_to_one_file(root: Path) -> None:
         anatomy_library.LIBRARY = kept
 
 
+# --- Text and labels in the picture -------------------------------------------------------------------------------------
+
+LAYOUT = {"video": {"mode": "still_image", "width": 1920, "height": 1080}, "clinical": {}, "subtitles": {"mode": "off"}}
+
+
+def test_on_screen_text_is_drawn(root: Path) -> None:
+    """It was left out of 3D, still and footage scenes without a word."""
+    from PIL import Image, ImageChops
+    brand = common.load_brand_kit(root)
+    scene = {"scene_id": "S01", "title": "T", "on_screen_text": "Half of patients have no symptoms"}
+    pics = []
+    for i, sc in enumerate((scene, {**scene, "on_screen_text": ""})):
+        overlay.build_frame(sc, LAYOUT, brand, root / f"{i}.png")
+        pics.append(Image.open(root / f"{i}.png"))
+    assert ImageChops.difference(*pics).getbbox()
+    burned = {**LAYOUT, "subtitles": {"mode": "burned_in"}}
+    assert overlay.frame_text(scene, burned) == "", "the captions already show these words"
+    assert overlay.frame_text({**scene, "narration": "Other words"}, burned)
+
+
+def test_text_is_never_cut_off(root: Path) -> None:
+    """Long titles, labels and sources ended in an ellipsis. Now they get more lines, or the storyboard check says so."""
+    long = "a long run of words that goes on "
+    img = root / "a.png"
+    from PIL import Image
+    Image.new("RGB", (1600, 900)).save(img)
+    ok = {"asset_path": str(img), "title": "Why the right main bronchus is where most inhaled foreign bodies come to rest in adults", "citation_tag": long * 5}
+    assert not problems("still_image", ok, root)
+    for bad, word in (({"title": long * 12}, "title"), ({"callouts": [long * 6]}, "label"), ({"citation_tag": long * 30}, "source"), ({"on_screen_text": long * 20}, "on_screen_text")):
+        found = problems("still_image", {"asset_path": str(img), **bad}, root)
+        assert word in found and "shorten" in found, (word, found)
+
+
+def test_pointers_go_around_other_labels(root: Path) -> None:
+    """In 9:16 and 1:1 a pointer from the lower row passed behind the upper row and seemed to start at another label."""
+    brand = common.load_brand_kit(root)
+    names = [{"text": f"Label {i}", "anchor": [0.5, 0.5]} for i in range(6)]
+    for w, h in ((1080, 1920), (1080, 1080)):
+        for labels in (names, [{**n, "text": n["text"] + " with a longer name that takes a row"} for n in names[:4]]):
+            boxes = overlay.build_frame({"title": "T", "callouts": labels}, {**LAYOUT, "video": {"width": w, "height": h}}, brand, None).boxes
+            for i, b in enumerate(boxes):
+                line = b["path"]
+                assert all(0 < x < w for x, _ in line)
+                for (x0, y0), (x1, y1) in zip(line, line[1:]):
+                    for k in range(21):
+                        x, y = x0 + (x1 - x0) * k / 20, y0 + (y1 - y0) * k / 20
+                        hit = [o["text"] for j, o in enumerate(boxes) if j != i and o["x0"] < x < o["x1"] and o["y0"] < y < o["y1"]]
+                        assert not hit, (b["text"], hit)
+                assert line[-1][1] <= min(o["y0"] for o in boxes)
+
+
+def test_label_of_a_removed_structure(root: Path) -> None:
+    said = problems("3d_anatomy", {"anatomy_model": "kidney", "hide_structures": ["Renal medulla"], "callouts": ["Renal pyramid"]}, root)
+    assert "hide_structures removes" in said, said
+    assert not problems("3d_anatomy", {"anatomy_model": "kidney", "hide_structures": ["Renal medulla"], "callouts": ["Renal cortex"]}, root)
+    assert "target_meshes" in problems("3d_anatomy", {"anatomy_model": "heart", "cutaway": {"enabled": True, "target_meshes": ["Banana"]}}, root)
+
+
+def test_charts_show_all_their_data(root: Path) -> None:
+    """A value beyond a fixed axis was drawn outside the chart, and bars could start above zero."""
+    tight = copy.deepcopy(CHART)
+    tight["y"]["max"] = 4
+    assert any("5" in e and "widen" in e for e in check_graphic(tight))
+    bars = {"type": "bar_chart", "y": {"label": "x", "unit": "%", "min": 40}, "bars": [{"label": "a", "value": 45}, {"label": "b", "value": 50}]}
+    assert any("include 0" in e for e in check_graphic(bars))
+    assert not check_graphic({**bars, "y": {"label": "x", "unit": "%", "min": 0, "max": 100}})
+
+
+def test_wrong_storyboard_gets_a_message(root: Path) -> None:
+    """These stopped with a Python traceback."""
+    assert "in quotes" in problems("motion_graphic", {"title": 5}, root) and "in quotes" in problems("motion_graphic", {"citation_tag": ["a"]}, root)
+    assert "object" in problems("3d_anatomy", {"anatomy_model": "heart", "cutaway": True}, root)
+    assert "three numbers" in problems("3d_anatomy", {"anatomy_model": "heart", "model_rotation": 90}, root)
+    p = new_project(root, "shape", "motion_graphic", [{"callout": ["x"]}])
+    assert "did you mean 'callouts'" in cli("storyboard_build.py", p, rc=2)  # the label would be missing
+    p = new_project(root, "merge", "3d_anatomy", [{"anatomy_model": "heart"}, {"anatomy_model": "heart"}])
+    assert cli("storyboard_build.py", p).count("signed off") == 1, "the same warning is said once for all scenes"
+    save_json(p / "storyboard.json", [{"scene_id": "S01"}])
+    assert "list of scenes" in cli("storyboard_build.py", p, rc=2)
+
+
 # --- Words -----------------------------------------------------------------------------------------------------------
 
 def test_no_medical_word_is_replaced(root: Path) -> None:
@@ -226,15 +315,15 @@ def test_no_medical_word_is_replaced(root: Path) -> None:
 # --- Approval --------------------------------------------------------------------------------------------------------
 
 def test_approval_belongs_to_content(root: Path) -> None:
-    p = new_project(root, "gate", "motion_graphic", [{"graphic": CHART}, {"on_screen_text": "Two"}], "--idea", "Curves")
+    p = new_project(root, "gate", "motion_graphic", [{"graphic": CHART}, {"on_screen_text": "Two"}])
     assert load_json(p / "project.json")["gates"]["idea_approved"] is True
     cli("render_orchestrator.py", p, rc=3)
     facts = p / "clinical_facts.md"
     clean = facts.read_text(encoding="utf-8")
     facts.write_text(clean + "\n- UNVERIFIED: half-life 6 h\n", encoding="utf-8")
-    cli("storyboard_build.py", p, "--approve", rc=3)
+    approve(p, rc=3)
     facts.write_text(clean, encoding="utf-8")
-    cli("storyboard_build.py", p, "--approve")
+    approve(p)
     state = lambda: approval_problem(load_json(p / "project.json"), load_json(p / "storyboard.json")["scenes"], p)
     assert state() is None
     sb = load_json(p / "storyboard.json")
@@ -245,6 +334,47 @@ def test_approval_belongs_to_content(root: Path) -> None:
     save_json(p / "storyboard.json", sb)
     assert "S01" in state() and "S02" not in state()
     cli("render_orchestrator.py", p, rc=3)
+
+
+def test_both_gates_are_needed(root: Path) -> None:
+    """Approval was possible without a picked idea and without a single real preview."""
+    p = root / "gates"
+    cli("project_init.py", p, "--title", "G", "--mode", "motion_graphic")
+    write_scenes(p, [{"graphic": CHART}])
+    assert "Gate 1" in cli("storyboard_build.py", p, "--approve", rc=3)
+    assert "S01" in cli("storyboard_build.py", p, "--idea", "Curves", "--approve", rc=3)
+    out = render_without_node(p, "--preview")  # no engine: a planning card is not a preview
+    assert "planning cards" in out, out
+    assert "BLOCKED (Gate 2)" in cli("storyboard_build.py", p, "--approve", rc=3)
+    project = load_json(p / "project.json")
+    assert project["gates"]["idea_approved"] and not project["gates"]["storyboard_approved"]
+    approve(p)
+
+
+def test_settings_say_who_chose_them(root: Path) -> None:
+    p = root / "who"
+    out = cli("project_init.py", p, "--title", "W", "--mode", "still_image", "--asked", "visuals,length", "--idea", "x")
+    project = load_json(p / "project.json")
+    assert project["audio"]["sound_mode"] == "silent" and project["subtitles"]["mode"] == "off", "the defaults that SKILL.md states"
+    assert project["decisions"]["length"] == "user" and project["decisions"]["sound"] == "default"
+    assert "Not asked" in out and "sound: silent" in out and "length" not in out.split("Not asked")[1]
+    cli("project_init.py", root / "x", "--title", "W", "--mode", "still_image", "--asked", "nonsense", rc=2)
+    free = cli("project_init.py", root / "free", "--title", "W", "--mode", "still_image", "--asked", "visuals", "--user-delegated")
+    assert "Not asked" not in free
+
+
+def test_unchanged_previews_are_kept(root: Path) -> None:
+    from PIL import Image
+    img = root / "a.png"
+    Image.new("RGB", (640, 400), (90, 90, 90)).save(img)
+    p = new_project(root, "kept", "still_image", [{"asset_path": str(img)}, {"asset_path": str(img)}])
+    assert "2 scene still(s) written" in cli("render_orchestrator.py", p, "--preview")
+    sb = load_json(p / "storyboard.json")
+    sb["scenes"][1]["title"] = "Another title"
+    sb["scenes"][0]["duration_sec"] = 3  # the length does not change a still picture
+    save_json(p / "storyboard.json", sb)
+    assert "1 scene still(s) written, 1 unchanged" in cli("render_orchestrator.py", p, "--preview")
+    cli("storyboard_build.py", p, "--approve")
 
 
 def test_every_visual_field_changes_the_cache(root: Path) -> None:
@@ -259,7 +389,7 @@ def test_every_visual_field_changes_the_cache(root: Path) -> None:
 
 def test_text_card_is_never_delivered_silently(root: Path) -> None:
     p = new_project(root, "fallback", "motion_graphic", [{"graphic": CHART}])
-    cli("storyboard_build.py", p, "--approve")
+    approve(p)
     out = render_without_node(p)
     assert "text card" in out, out[-1500:]
     cli("audio_master.py", p, rc=None)
@@ -267,6 +397,43 @@ def test_text_card_is_never_delivered_silently(root: Path) -> None:
     render_without_node(p, "--accept-fallback")
     cli("audio_master.py", p)
     assert "QA RESULT: PASS" in cli("deliver_qa.py", p)
+    # Agreeing to one card is not agreeing to the next one.
+    sb = load_json(p / "storyboard.json")
+    sb["scenes"][0]["title"] = "A different scene"
+    save_json(p / "storyboard.json", sb)
+    approve(p)
+    render_without_node(p)
+    assert "QA RESULT: FAIL" in cli("deliver_qa.py", p, rc=None)
+
+
+def test_stopped_render_is_not_taken_for_finished(root: Path) -> None:
+    """A forced render that was stopped left half a file with the mark of a finished scene."""
+    from PIL import Image
+    img = root / "a.png"
+    Image.effect_noise((1900, 1000), 90).convert("RGB").save(img)
+    p = new_project(root, "stop", "still_image", [{"asset_path": str(img), "duration_sec": 20, "motion": "gentle_zoom"}])
+    approve(p)
+    save_state = lambda: load_json(p / "storyboard.json")["scenes"][0]
+    sb = load_json(p / "storyboard.json")
+    sb["scenes"][0].update(render_status="rendered", chunk_path="build/chunks/S01.mp4",
+                           rendered_hash=scene_content_hash(sb["scenes"][0], load_json(p / "project.json"), p))
+    save_json(p / "storyboard.json", sb)
+    (p / "build/chunks/S01.mp4").write_bytes(b"old")
+    proc = subprocess.Popen([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(p), "--force"], stdout=subprocess.PIPE, text=True, start_new_session=True)
+    assert proc.stdout is not None and "finished scenes are kept" in proc.stdout.readline()
+    end = time.monotonic() + 20
+    while save_state().get("rendered_hash") and time.monotonic() < end:
+        time.sleep(0.05)
+    os.killpg(proc.pid, signal.SIGKILL) if hasattr(os, "killpg") else proc.kill()
+    proc.wait()
+    assert save_state()["render_status"] != "rendered" and not save_state()["rendered_hash"]
+
+
+def test_every_scene_is_in_the_contact_sheet(root: Path) -> None:
+    import deliver_qa
+    scenes = [{"scene_id": f"S{i:02d}", "duration_sec": 20 if i == 1 else 1} for i in range(1, 11)]
+    assert {n for n, _ in deliver_qa.sample_times(scenes, 29)} == {s["scene_id"] for s in scenes}
+    assert len(deliver_qa.sample_times(scenes[:1], 20)) == 6
 
 
 def test_existing_project_is_kept(root: Path) -> None:
@@ -311,7 +478,7 @@ def test_generated_voice(root: Path) -> None:
         _tone(out, 3.0 if "first" in text else 1.2)
 
     assert _voice(p, synth) == 3 and not said, "no voice may be made before approval"
-    cli("storyboard_build.py", p, "--approve")
+    approve(p)
     assert _voice(p, synth) == 0
     assert said == ["The first scene speaks for quite some time.", "The second scene."]
     scenes = load_json(p / "storyboard.json")["scenes"]
@@ -324,10 +491,20 @@ def test_generated_voice(root: Path) -> None:
     sb = load_json(p / "storyboard.json")
     sb["scenes"][1]["narration"] = "The second scene, corrected."
     save_json(p / "storyboard.json", sb)
-    cli("storyboard_build.py", p, "--approve")
+    approve(p)
     assert "QA RESULT: FAIL" in cli("deliver_qa.py", p, rc=None)
     said.clear()
     assert _voice(p, synth) == 0 and said == ["The second scene, corrected."]
+
+
+def test_recording_is_never_dropped(root: Path) -> None:
+    """A recording given to a silent project was ignored. Its sentence times are written in a short file."""
+    p = new_project(root, "late", "motion_graphic", [{"narration": "One two three. Four five six.", "duration_sec": 4}])
+    _tone(root / "v.wav", 4)
+    assert "now 'narration_only'" in cli("audio_pipeline.py", p, "--audio", root / "v.wav")
+    assert load_json(p / "project.json")["audio"]["sound_mode"] == "narration_only"
+    rows = (p / "build/voice_timing.txt").read_text(encoding="utf-8").splitlines()
+    assert len(rows) == 2 and rows[1].endswith("Four five six.") and float(rows[1].split(" - ")[0]) > 1
 
 
 def test_silent_recording_is_refused(root: Path) -> None:
@@ -340,7 +517,7 @@ def test_music_without_voice(root: Path) -> None:
     clip = root / "c.mp4"
     ffmpeg("-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30:duration=1", "-pix_fmt", "yuv420p", str(clip))
     p = new_project(root, "music", "broll_clip", [{"asset_path": str(clip), "duration_sec": 4}], "--sound", "music_only", "--bg-music", "ambient_bed")
-    cli("storyboard_build.py", p, "--approve")
+    approve(p)
     cli("render_orchestrator.py", p)
     cli("audio_master.py", p)
     assert audio_peak_db(p / "output/final.mp4") > -40
@@ -362,7 +539,7 @@ def test_scan_keeps_its_edges(root: Path) -> None:
     for aspect in ("16:9", "9:16"):
         p = new_project(root, "edges" + aspect[0], "still_image", [{"asset_path": str(img), "callouts": [{"text": "Air", "anchor": [0.5, 0.5]}], "citation_tag": "Src"}],
                         "--aspect", aspect, "--specialty", "radiology")
-        cli("storyboard_build.py", p, "--approve")
+        approve(p)
         cli("render_orchestrator.py", p)
         for t in ("0", "0.5", "0.9"):
             f = root / "f.png"
@@ -378,6 +555,55 @@ def test_scripts_and_symbols_have_glyphs(root: Path) -> None:
     from overlay import uncovered_chars
     assert uncovered_chars("PaCO₂ ≥ 45 µmol/L β₁ → ↑ හෘදය இதயம் ½ °C ±") == ""
     assert uncovered_chars("心") == "心"
+
+
+# --- Files, licences and credits ---------------------------------------------------------------------------------------
+
+def test_two_models_with_one_name(root: Path) -> None:
+    """The second femur.stl replaced the first one, and two OBJ files shared one material file."""
+    p = new_project(root, "mesh", "3d_anatomy", [{"anatomy_preset": "heart"}])
+    for side, x in (("left", 1), ("right", 2)):
+        (root / side).mkdir()
+        (root / side / "femur.stl").write_text(f"solid\nvertex 0 0 0\nvertex {x} 0 0\nvertex 0 1 0\nendsolid", encoding="utf-8")
+        (root / side / "tibia.obj").write_text(f"mtllib m.mtl\nv {x} 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", encoding="utf-8")
+        (root / side / "m.mtl").write_text(f"newmtl {side}\n", encoding="utf-8")
+        for name in ("femur.stl", "tibia.obj"):
+            cli("asset_fetch.py", p, "--source", "register", "--kind", "meshes", "--file", root / side / name)
+    meshes = p / "assets/meshes"
+    assert len(list(meshes.glob("*/femur.obj"))) == 2
+    assert {f.read_text(encoding="utf-8").strip() for f in meshes.glob("*/m.mtl")} == {"newmtl left", "newmtl right"}
+
+
+def test_only_free_licences(root: Path) -> None:
+    from asset_fetch import licence_status
+    for text in ("CC BY 4.0", "CC0 1.0", "Public domain", "CC-BY-3.0", "cc-by"):
+        assert licence_status(text) == "free", text
+    for text in ("CC BY-SA 4.0", "CC-BY-NC 2.0", "CC BY-NC-ND 4.0", "GFDL", "Attribution-ShareAlike"):
+        assert licence_status(text) == "restricted", text
+    for text in ("not stated", "Pexels License (Free Stock)", ""):
+        assert licence_status(text) == "unclear", text
+    out = cli("asset_fetch.py", root, "--source", "nih3d")
+    assert "Not suitable: Z-Anatomy" in out and "SA 2.1" not in out
+
+
+def test_unusable_file_gets_help(root: Path) -> None:
+    for ext, word in (("dcm", "DICOM"), ("heic", "JPEG"), ("pptx", "slide"), ("pdf", "page")):
+        (root / f"x.{ext}").write_bytes(b"x")
+        assert word in cli("asset_fetch.py", root, "--source", "register", "--kind", "stills", "--file", root / f"x.{ext}", rc=2)
+
+
+def test_credits_go_with_the_clip(root: Path) -> None:
+    from deliver_qa import write_credits
+    p = new_project(root, "credit", "3d_anatomy", [{"anatomy_model": "heart", "citation_tag": "Gray's Anatomy", "hide_structures": ["Aorta"]}, {"anatomy_preset": "cell"}])
+    text = write_credits(load_json(p / "project.json"), load_json(p / "storyboard.json")["scenes"], p).read_text(encoding="utf-8")
+    for word in ("Gray's Anatomy", "S02 Scene 2: no source given", "CC BY 4.0", "NOT YET REVIEWED", "Schematic model, not to scale: S02", "S01 (Aorta)"):
+        assert word in text, (word, text)
+
+
+def test_viewer_never_says_approved_by_itself(root: Path) -> None:
+    """The copied review said APPROVED for scenes that nobody had looked at."""
+    page = (ROOT / "templates/storyboard_viewer.html").read_text(encoding="utf-8")
+    assert '|| { status: "approved"' not in page and "NOT APPROVED YET" in page and "notices" in page
 
 
 # --- Instructions -----------------------------------------------------------------------------------------------------
@@ -397,12 +623,41 @@ def test_instructions(root: Path) -> None:
         usage = cli(script, "--help")
         for flag in flags.split():
             assert flag in usage, f"{script} has no {flag}"
-    # Every table of card options keeps to the limit of four.
+    # Each card keeps to the limits of both apps: 1 to 4 questions, 2 to 4 options, short headers.
     intake = (ROOT / "references/intake_and_ideas.md").read_text(encoding="utf-8")
-    rows = re.findall(r"^\| `(\w+)` \|[^|]+\|([^|]+)\|", intake, re.M)
-    assert 1 <= len(rows) <= 4
-    for header, options in rows:
-        assert len(header) <= 12 and 2 <= len(options.split("·")) <= 4, header
+    cards = intake.split("### Card ")[1:]
+    assert len(cards) >= 2
+    for card in cards:
+        rows = re.findall(r"^\| `(\w+)` \|[^|]+\|([^|]+)\|", card, re.M)
+        assert 1 <= len(rows) <= 4, card[:40]
+        for header, options in rows:
+            assert len(header) <= 12 and 2 <= len(options.split("·")) <= 4, header
+    # Every setting a person can choose has a name that --asked accepts, and the guide lists all of them.
+    from common import SETTINGS
+    for key, _, _ in SETTINGS:
+        assert f"`{key}`" in intake, key
+
+
+def test_captions_have_even_lines(root: Path) -> None:
+    from subtitle_engine import balanced_lines
+
+    text = "Seen from the front, the right ventricle forms most of the anterior surface."
+    lines = balanced_lines(text, 42)
+    assert " ".join(lines) == text and len(lines) == 2 and abs(len(lines[0]) - len(lines[1])) < 12, lines
+    assert balanced_lines("", 42) == [] and balanced_lines("Hyperparathyroidism", 10)
+
+
+def test_picture_sheets(root: Path) -> None:
+    """All previews in a few pictures that can be read on a phone; old sheets do not stay behind."""
+    from PIL import Image
+
+    p = new_project(root, "sheets", "motion_graphic", [{"title": f"Scene {i}", "labels": ["A"]} for i in range(1, 8)])
+    (p / "storyboard_sheet_9.jpg").write_bytes(b"old")
+    out = cli("storyboard_build.py", p)
+    assert "storyboard_sheet_1.jpg" in out and "storyboard_sheet_2.jpg" in out, out[-800:]
+    assert not (p / "storyboard_sheet_9.jpg").exists()
+    with Image.open(p / "storyboard_sheet_1.jpg") as im:
+        assert im.width == 1520 and im.height > 1200
 
 
 # --- Real engines -------------------------------------------------------------------------------------------------------
@@ -472,10 +727,66 @@ def live_wrong_structure_is_refused(root: Path) -> None:
     assert "no structure called" in cli("render_orchestrator.py", p, "--preview", rc=None)
 
 
+def live_bad_scene_does_not_stop_the_others(root: Path) -> None:
+    """One wrong scene stopped the whole batch, and every scene was drawn again one by one."""
+    p = new_project(root, "mixed", "3d_anatomy", [{"anatomy_preset": "cell"}, {"anatomy_preset": "heart", "callouts": [{"text": "x", "anchor": "tibia"}]}, {"anatomy_preset": "vessel"}])
+    out = cli("render_orchestrator.py", p, "--preview", rc=1)
+    assert out.count("3d_viewport_still") == 2 and "1 scene(s) failed: S02" in out, out[-1500:]
+
+
+def live_section_that_removes_nothing_is_refused(root: Path) -> None:
+    """A section plane in front of the model left it whole without any notice."""
+    p = new_project(root, "miss", "3d_anatomy", [{"anatomy_model": "heart", "cutaway": {"enabled": True, "axis": "z", "end": end}} for end in (0.9, 0.0, -0.9)])
+    out = cli("render_orchestrator.py", p, "--preview", rc=1)
+    assert "cut away nothing" in out and "cut away everything" in out and out.count("3d_viewport_still") == 1, out[-1500:]
+
+
+def live_pointer_moves_with_its_label(root: Path) -> None:
+    """During the cut, the pointer of a label that is lost at the end stayed behind and ended on another label."""
+    from PIL import Image
+
+    p = new_project(root, "drift", "3d_anatomy", [{"anatomy_model": "heart", "duration_sec": 2, "motion": "static", "cutaway": {"enabled": True},
+                    "callouts": ["Mitral valve", "Tricuspid valve", "Interventricular septum"]}], "--aspect", "9:16", "--resolution", "720p")
+    approve(p)
+    cli("render_orchestrator.py", p)
+    ffmpeg("-ss", "0.3", "-i", str(p / load_json(p / "storyboard.json")["scenes"][0]["chunk_path"]), "-frames:v", "1", str(root / "drift.png"))
+    im = Image.open(root / "drift.png").convert("RGB")
+    # The tricuspid label is in the lower row. Its pointer must pass the upper row in the margin, not end on a label there.
+    orange = [(x, y) for y in range(im.height) for x in range(im.width) if (lambda r, g, b: r > 180 and 110 < g < 190 and b < 70)(*im.getpixel((x, y)))]
+    box_top = min(y for x, y in orange if x == 45 and im.getpixel((45, y + 12))[0] > 180)
+    passing = [x for x, y in orange if box_top - 62 <= y < box_top]
+    assert passing and max(passing) < 60, (box_top, sorted(set(passing)))
+
+
+def live_label_without_pointer_is_reported(root: Path) -> None:
+    """The usual section takes the pulmonary valve away; its label stayed without any notice."""
+    p = new_project(root, "lost", "3d_anatomy", [{"anatomy_model": "heart", "cutaway": {"enabled": True}, "callouts": ["Pulmonary valve", "Left ventricle"]}])
+    assert "no pointer for Pulmonary valve" in cli("render_orchestrator.py", p, "--preview")
+    assert load_json(p / "storyboard.json")["scenes"][0]["unpointed_labels"] == ["Pulmonary valve"]
+    assert "no pointer for Pulmonary valve" in cli("storyboard_build.py", p)
+
+
+def live_stopped_batch_keeps_finished_scenes(root: Path) -> None:
+    """All scenes of a stopped 3D render were lost, because results were saved only at the end."""
+    p = new_project(root, "halt", "3d_anatomy", [{"anatomy_preset": "cell", "duration_sec": 3} for _ in range(4)])
+    approve(p)
+    proc = subprocess.Popen([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(p)], stdout=subprocess.PIPE, text=True)
+    assert proc.stdout is not None
+    assert any(" ready (1 of 4" in line for line in proc.stdout)
+    proc.kill()
+    proc.wait()
+    scenes = load_json(p / "storyboard.json")["scenes"]
+    ready = [s["scene_id"] for s in scenes if s["render_status"] == "rendered"]
+    assert ready and len(ready) < 4, [s["render_status"] for s in scenes]
+    for s in scenes:  # a half file never has the final name
+        chunk = p / f"build/chunks/{s['scene_id']}.mp4"
+        assert abs((probe_media_duration(chunk) or 0) - 3) < 0.1 if chunk.exists() else s["scene_id"] not in ready
+
+
 def live_heart_beats(root: Path) -> None:
     from PIL import Image, ImageChops
     p = new_project(root, "beat", "3d_anatomy", [{"anatomy_preset": "heart", "motion": "pulse", "heart_rate_bpm": 60}])
-    cli("storyboard_build.py", p, "--approve")
+    approve(p)
     cli("render_orchestrator.py", p)
     frames = []
     for i, t in enumerate(("0", "0.38")):
@@ -495,7 +806,7 @@ def live_every_graphic(root: Path) -> None:
 def _whole_project(root: Path, name: str, mode: str, scene: dict[str, Any]) -> None:
     """From storyboard to QA with the real engine: joins cleanly, one keyframe a second, fades only where asked."""
     p = new_project(root, name, mode, [{**copy.deepcopy(scene), "duration_sec": 2, "fade_edges": True}, {**copy.deepcopy(scene), "duration_sec": 1}])
-    cli("storyboard_build.py", p, "--approve")
+    approve(p)
     cli("render_orchestrator.py", p)
     cli("audio_master.py", p)
     assert "QA RESULT: PASS" in cli("deliver_qa.py", p)
@@ -519,6 +830,18 @@ def live_motion_graphic_to_qa(root: Path) -> None:
 
 def live_3d_to_qa(root: Path) -> None:
     _whole_project(root, "whole3d", "3d_anatomy", {"anatomy_preset": "kidney"})
+
+
+def live_long_chart_words(root: Path) -> None:
+    """Long names ran out of the picture or over each other. They now get room, or the render stops."""
+    series = [{"name": n, "points": [[0, 1], [1, i]]} for i, n in enumerate(("Intravenous bolus with loading dose", "Oral modified-release preparation", "Transdermal system", "Subcutaneous depot"))]
+    wide = {**copy.deepcopy(CHART), "series": series, "markers": [{"x": 1, "y": 3, "label": "Peak at the very end of the curve"}]}
+    links = {"type": "pathway", "steps": [{"text": "Angiotensinogen"}, {"text": "Angiotensin I", "link": "Renin"}, {"text": "Angiotensin II", "link": "Angiotensin-converting enzyme"}]}
+    big = {**copy.deepcopy(CHART), "series": [{"name": "A", "points": [[0, 150000000000], [1, 90000000000]]}], "markers": []}
+    no_room = {**copy.deepcopy(CHART), "y": {"label": "An axis label that is far too long to fit on one line of the picture " * 4, "unit": "mg/L"}}
+    p = new_project(root, "words", "motion_graphic", [{"graphic": g, "duration_sec": 2} for g in (wide, links, big, no_room)])
+    out = cli("render_orchestrator.py", p, "--preview", rc=1)
+    assert out.count("remotion_still") == 3 and "S04" in out and "does not fit" in out, out[-1500:]
 
 
 def live_overfull_slide_is_refused(root: Path) -> None:

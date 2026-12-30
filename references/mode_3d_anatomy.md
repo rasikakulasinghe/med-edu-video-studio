@@ -35,12 +35,12 @@ Schematic, marked "not to scale" on screen, no measured scale bar. Names that la
 - `synapse`: presynaptic membrane, synaptic vesicle, neurotransmitter, synaptic cleft, receptor, postsynaptic membrane, mitochondrion
 - `cell`: cell membrane, nucleus, nucleolus, mitochondrion, endoplasmic reticulum, Golgi apparatus
 
-A callout whose text is one of these names points by itself. Otherwise give an `anchor`. A solid line means visible, a dashed line means behind something. There is no nephron or neuron model: use a real mesh or a motion graphic.
+A callout whose text is one of these names points by itself. Otherwise give an `anchor`. If its structure is hidden, cut away or out of view, the label gets no pointer and the renderer says so: fix it. A solid line means visible, a dashed line means behind something. There is no nephron or neuron model: use a real mesh or a motion graphic.
 
 ## Scene fields
 
 - `camera`: `view` (`anterior`, `posterior`, `left_lateral`, `right_lateral`, `superior`, `inferior`, `oblique`), `elevation_deg`, `orbit_deg` (total swing around the view, default 40), `distance` (3.4 is fitted to the frame; smaller is closer), `target` `[x, y, z]`.
-- `cutaway`: `{ "enabled": true, "axis": "z", "end": 0 }`. `x` left-right, `y` up-down, `z` front-back. The part nearer the camera is removed, complete at 60% of the scene, then held. `target_meshes` cuts only the named parts. Good sections: heart, kidney, vessel, cell, synapse `z`; brain `x` with `left_lateral`.
+- `cutaway`: `{ "enabled": true, "axis": "z", "end": 0 }`. `x` left-right, `y` up-down, `z` front-back. The part nearer the camera is removed, complete at 60% of the scene, then held. `end` is the place of the cut on that axis (0 is the middle); a place outside the model is refused and the message gives the range. `target_meshes` cuts only the named parts. Good sections: heart, kidney, vessel, cell, synapse `z`; brain `x` with `left_lateral`.
 - `motion`: `orbit`, `static`, `turntable`, `gentle_zoom`, or `pulse` for the heart (atria, then ventricles; valves open in phase) and vessel, with `heart_rate_bpm` (default 72).
 - `model_rotation` `[x, y, z]` in degrees turns a model that is stored lying down. Check the preview: the head end is up and the front faces you.
 - `model_units` (`mm`, `cm`, `m`, `um`, `nm`) with `scale_bar: "10 mm"` draws a bar measured on the model.
@@ -48,6 +48,6 @@ A callout whose text is one of these names points by itself. Otherwise give an `
 
 Axes for anchors, targets and cuts: +x patient's left, +y up, +z front; a model is fitted to a diagonal of 2 around 0.
 
-Other models: BodyParts3D, NIH 3D, or the user's own segmentation. Check the licence, and register with `asset_fetch.py <P> --source register --kind meshes --file <file>` so that textures come along.
+Other models: BodyParts3D, NIH 3D, or the user's own segmentation. Check the licence (no share-alike or non-commercial ones), and register with `asset_fetch.py <P> --source register --kind meshes --file <file>` so that textures come along.
 
 Own script: export `buildCustomScene({ THREE, scene, rootGroup, config, clipPlane })` and return `{ model, landmarks, updateFrame(t, frame, total) }`; the camera fits itself. In Blender define `build_scene(bpy, bscene, project, scene)`; a camera or lights that you add are kept.

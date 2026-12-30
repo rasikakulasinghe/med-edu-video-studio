@@ -354,10 +354,18 @@
           ]
         },
         "approved_scenes": {
-          "type": "object",
-          "description": "Content fingerprint of every scene the user approved.",
-          "additionalProperties": {
-            "type": "string"
+          "type": "array",
+          "description": "Content fingerprint of every scene the user approved, in order.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "scene_id": {
+                "type": "string"
+              },
+              "hash": {
+                "type": "string"
+              }
+            }
           }
         }
       }
@@ -850,6 +858,20 @@
             },
             "description": "Start and end of the speech inside the scene."
           },
+          "preview_note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the preview is only a planning card; null when the real engine drew it."
+          },
+          "unpointed_labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Labels of the last picture that have no pointer."
+          },
           "preview_hash": {
             "type": [
               "string",
@@ -865,6 +887,18 @@
         "null"
       ],
       "description": "Fingerprint of the scenes, voice and subtitles inside output/final.mp4."
+    },
+    "decisions": {
+      "type": "object",
+      "description": "Who chose each setting: 'user' (asked or said), 'delegated' (the user told the skill to decide) or 'default' (never asked).",
+      "additionalProperties": {
+        "type": "string",
+        "enum": [
+          "user",
+          "delegated",
+          "default"
+        ]
+      }
     }
   }
 }

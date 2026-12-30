@@ -12,6 +12,7 @@ import re
 import shutil
 import struct
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -42,6 +43,23 @@ def validate_https_url(url: str) -> str:
     if parsed.scheme.lower() != "https" or not parsed.netloc:
         raise ValueError(f"Blocked non-HTTPS URL scheme: '{url}'")
     return url.strip()
+
+
+def licence_status(text: str) -> str:
+    """'free' (public domain, CC0, CC BY), 'restricted' (share-alike, non-commercial, no changes) or 'unclear'."""
+    low = re.sub(r"[\s_-]+", " ", strip_html(text).lower())
+    if re.search(r"\b(nc|nd|sa|gfdl|gpl)\b|share ?alike|non ?commercial|no ?deriv|all rights reserved", low):
+        return "restricted"
+    if re.search(r"\bcc ?0\b|\bpublic domain\b|\bpdm?\b|\bcc by( \d|$|\b)|\bcreative commons attribution\b|\bcc zero\b", low):
+        return "free"
+    return "unclear"
+
+
+LICENCE_NOTE = {
+    "free": "free for any use with credit",
+    "restricted": "NOT free for any use (share-alike, non-commercial or no changes)",
+    "unclear": "licence unclear or with its own terms: read it at the source",
+}
 
 
 def strip_html(raw: str) -> str:
@@ -113,7 +131,7 @@ def append_license_log(project_dir: Path, scene_id: str, asset_rel: str, provide
             "| :--- | :--- | :--- | :--- | :--- |\n",
             encoding="utf-8",
         )
-    safe_attr = strip_html(attribution).replace("|", "/")[:180]
+    safe_attr = strip_html(attribution).replace("|", "/")[:400]
     safe_lic = strip_html(license_str).replace("|", "/")[:80]
     row = f"| `{scene_id}` | `{asset_rel}` | {provider} | {safe_lic} | {safe_attr} |"
     existing = log_path.read_text(encoding="utf-8")
@@ -153,26 +171,58 @@ def stl_to_obj(src: Path, dst: Path) -> int:
 _KIND_EXTS = {"stills": IMAGE_EXTS, "broll": VIDEO_EXTS, "meshes": MESH_EXTS | {".stl"}}
 
 
+# What to do with a file that the renderer cannot show.
+_FORMAT_HELP = {
+    ".dcm": "Export the frame you need as PNG from the DICOM viewer, with the right window and without the patient's name.",
+    ".dicom": "Export the frame you need as PNG from the DICOM viewer, with the right window and without the patient's name.",
+    ".heic": "Save the photo as JPEG first (on an iPhone: share it as JPEG, or set Camera > Formats > Most Compatible).",
+    ".heif": "Save the photo as JPEG first.",
+    ".pdf": "Export the page you need as PNG, at least 1920 pixels wide.",
+    ".pptx": "Export the slide you need as PNG, at least 1920 pixels wide.",
+    ".ppt": "Export the slide you need as PNG, at least 1920 pixels wide.",
+    ".svg": "Export the drawing as PNG, at least 1920 pixels wide.",
+    ".nii": "Segment the structure (for example in 3D Slicer) and export it as OBJ, STL or GLB.",
+    ".gz": "Segment the structure (for example in 3D Slicer) and export it as OBJ, STL or GLB.",
+    ".blend": "Export the model from Blender as GLB.",
+    ".fbx": "Convert the model to GLB, for example in Blender.",
+}
+
+
+def _bundle_dir(target_dir: Path, src: Path) -> Path:
+    """A folder of its own for each model, so that two models called femur.obj do not mix their material files."""
+    n = 1
+    while True:
+        folder = target_dir / (src.stem if n == 1 else f"{src.stem}_{n}")
+        kept = folder / src.name
+        if not folder.exists() or kept.resolve() == src.resolve() or (kept.is_file() and kept.read_bytes() == src.read_bytes()):
+            return folder
+        n += 1
+
+
 def stage_local_asset(project_dir: Path, src: Path, kind: str) -> tuple[Path, list[str]]:
     """Stage a local asset without silent overwrites; copies companion .bin/.mtl/textures for .gltf/.obj."""
     target_dir = project_dir / "assets" / kind
     target_dir.mkdir(parents=True, exist_ok=True)
     companions_copied: list[str] = []
     if src.suffix.lower() not in _KIND_EXTS.get(kind, {src.suffix.lower()}):
-        raise ValueError(f"'{src.suffix}' files cannot be used as {kind}; expected {', '.join(sorted(_KIND_EXTS[kind]))}.")
+        raise ValueError(f"'{src.suffix}' files cannot be used as {kind}; expected {', '.join(sorted(_KIND_EXTS[kind]))}."
+                         + (f" {_FORMAT_HELP[src.suffix.lower()]}" if src.suffix.lower() in _FORMAT_HELP else ""))
 
     if kind == "meshes" and src.suffix.lower() == ".stl":
-        bundle_dir = target_dir / src.stem
-        bundle_dir.mkdir(parents=True, exist_ok=True)
-        dst = bundle_dir / f"{src.stem}.obj"
-        n = stl_to_obj(src, dst)
+        with tempfile.TemporaryDirectory() as tmp:
+            made = Path(tmp) / f"{src.stem}.obj"
+            n = stl_to_obj(src, made)
+            bundle_dir = _bundle_dir(target_dir, made)
+            bundle_dir.mkdir(parents=True, exist_ok=True)
+            dst = bundle_dir / made.name
+            shutil.copy2(made, dst)
         print(f"Converted {src.name} to OBJ ({n} triangles). STL has no units: set model_units in the scene if you know them.")
         return dst, companions_copied
 
     if kind == "meshes" and src.suffix.lower() in {".gltf", ".obj"}:
-        bundle_dir = target_dir / src.stem
+        bundle_dir = _bundle_dir(target_dir, src)
         bundle_dir.mkdir(parents=True, exist_ok=True)
-        dst = unique_dest_path(bundle_dir, src.name, src_path=src)
+        dst = bundle_dir / src.name
         if src.resolve() != dst.resolve():
             shutil.copy2(src, dst)
 
@@ -213,7 +263,7 @@ def search_openi(query: str, limit: int) -> list[dict[str, str]]:
             {
                 "title": strip_html(str(item.get("title") or "NIH Open-i Figure")),
                 "url": full_url,
-                "license": str(item.get("licenseType") or "Open Access / PMC"),
+                "license": str(item.get("licenseType") or "not stated"),
                 "attribution": f"NIH Open-i / {item.get('journal_title') or 'PMC'} (PMID: {item.get('pmid') or 'N/A'})",
             }
         )
@@ -252,8 +302,9 @@ def search_wikimedia(query: str, limit: int) -> list[dict[str, str]]:
             {
                 "title": strip_html(page.get("title", "Wikimedia File")),
                 "url": url,
-                "license": strip_html(meta.get("LicenseShortName", {}).get("value", "CC / Public Domain")),
+                "license": strip_html(meta.get("LicenseShortName", {}).get("value", "not stated")),
                 "attribution": strip_html(meta.get("Artist", {}).get("value", "Wikimedia Commons contributor")),
+                "page": str(info.get("descriptionurl") or url),
             }
         )
         if len(results) >= limit:
@@ -389,7 +440,7 @@ def generate_runway_clip(
     if not video_url:
         raise TimeoutError(f"Runway task {task_id} did not finish within {timeout_sec}s.")
 
-    out_path = project_dir / "assets" / "broll" / f"{scene_id.lower()}_runway.mp4"
+    out_path = unique_dest_path(project_dir / "assets" / "broll", f"{scene_id.lower()}_runway.mp4")
     download_url(video_url, out_path)
     rel = str(out_path.relative_to(project_dir))
     append_license_log(project_dir, scene_id, rel, "runway", "AI-Generated (Runway API)", f"Prompt: {prompt[:120]}")
@@ -442,7 +493,7 @@ def generate_kling_clip(
     if not video_url:
         raise TimeoutError(f"Kling task {task_id} did not finish within {timeout_sec}s.")
 
-    out_path = project_dir / "assets" / "broll" / f"{scene_id.lower()}_kling.mp4"
+    out_path = unique_dest_path(project_dir / "assets" / "broll", f"{scene_id.lower()}_kling.mp4")
     download_url(video_url, out_path)
     rel = str(out_path.relative_to(project_dir))
     append_license_log(project_dir, scene_id, rel, "kling", "AI-Generated (Kling API)", f"Prompt: {prompt[:120]}")
@@ -467,6 +518,10 @@ def main() -> int:
     parser.add_argument("--aspect", default="16:9", choices=["16:9", "9:16", "1:1"], help="Aspect ratio for AI video generation.")
     parser.add_argument("--limit", type=int, default=5)
     parser.add_argument("--download-index", type=int, default=-1, help="0-based search result index to download.")
+    parser.add_argument(
+        "--accept-licence", action="store_true",
+        help="Download although the licence is not public domain, CC0 or CC BY. Only after the user was told the licence and agreed.",
+    )
     args = parser.parse_args()
 
     project_dir = Path(args.project_dir).resolve()
@@ -486,14 +541,18 @@ def main() -> int:
             return 2
         rel = str(dst.relative_to(project_dir))
         append_license_log(project_dir, args.scene, rel, "user_upload", args.license, args.attribution)
+        if licence_status(args.license) == "restricted":
+            print(f"WARNING: '{args.license}' is {LICENCE_NOTE['restricted']}. Tell the user before it is used.", file=sys.stderr)
         print(f"Registered asset: {rel}" + (f" (+{len(companions)} companion file(s))" if companions else ""))
         return 0
 
     if args.source == "nih3d":
-        print("Open 3D Anatomy Repositories (glTF/GLB/OBJ):")
-        print("  BodyParts3D (CC-BY-SA 2.1 JP): https://lifesciencedb.jp/bp3d/")
-        print("  Z-Anatomy (Open Blender/glTF): https://www.z-anatomy.com/")
-        print("  NIH 3D (Open Models)         : https://3d.nih.gov/")
+        print("3D anatomy that is free for any use with credit (check the licence of each file):")
+        print("  Bundled with this skill      : anatomy_library.py (heart, kidney, liver, lungs, brain)")
+        print("  HuBMAP 3D library (CC BY 4.0): https://hubmapconsortium.github.io/ccf/pages/ccf-3d-reference-library.html")
+        print("  BodyParts3D (CC BY 4.0)      : https://dbarchive.biosciencedbc.jp/en/bodyparts3d/download.html")
+        print("  NIH 3D (licence per model)   : https://3d.nih.gov/ - take only CC0, CC BY or public domain")
+        print("  Not suitable: Z-Anatomy and other share-alike or non-commercial models.")
         print(f"Stage via: asset_fetch.py {project_dir} --source register --kind meshes --file <model.glb>")
         return 0
 
@@ -543,7 +602,7 @@ def main() -> int:
             return 0
 
         for idx, item in enumerate(results):
-            print(f"[{idx}] {item['title'][:80]} | {item['license']} | {item['url']}")
+            print(f"[{idx}] {item['title'][:80]} | {item['license']} ({LICENCE_NOTE[licence_status(item['license'])]}) | {item['url']}")
 
         if args.download_index >= 0:
             if args.download_index >= len(results):
@@ -553,12 +612,20 @@ def main() -> int:
                 )
                 return 2
             chosen = results[args.download_index]
+            status = licence_status(chosen["license"])
+            if status != "free" and not args.accept_licence:
+                print(
+                    f"BLOCKED: the licence '{chosen['license']}' is {LICENCE_NOTE[status]}. Choose another picture, "
+                    "or tell the user and add --accept-licence if they agree.",
+                    file=sys.stderr,
+                )
+                return 3
             ext = Path(urllib.parse.urlparse(chosen["url"]).path).suffix or (".mp4" if target_kind == "broll" else ".png")
             out_name = f"{args.scene.lower()}_{args.source}_{args.download_index}{ext}"
-            out_path = project_dir / "assets" / target_kind / out_name
+            out_path = unique_dest_path(project_dir / "assets" / target_kind, out_name)
             download_url(chosen["url"], out_path)
             rel = str(out_path.relative_to(project_dir))
-            append_license_log(project_dir, args.scene, rel, args.source, chosen["license"], chosen["attribution"])
+            append_license_log(project_dir, args.scene, rel, args.source, chosen["license"], f"{chosen['attribution']}; {chosen.get('page') or chosen['url']}")
             print(f"Downloaded asset -> {rel}")
     except (RuntimeError, ValueError, urllib.error.URLError, TimeoutError, FileNotFoundError, OSError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
