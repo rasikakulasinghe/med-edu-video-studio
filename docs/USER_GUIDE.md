@@ -27,19 +27,19 @@ Welcome to **Medical Education Video Studio (`med-edu-video-studio`)** — an in
 Unlike "one-shot" video scripts that burn time rendering something inaccurate, `med-edu-video-studio` enforces a clinician-controlled **6-stage pipeline with two mandatory approval checkpoints**:
 
 ```text
-Stage 0: Environment & Brand Preflight (hardware/GPU check + clinical theme)
+Stage 0: Silent Preflight (--doctor runs silently; warns only on missing tools or heavy CPU fallbacks)
    │
-Stage 1: Flexible Intake (accepts script, audio, both, or bare topic + duration)
+Stage 1: Two-Tier Smart Intake (asks only missing Tier-1 essentials; auto-infers Tier-2 defaults; skips to Stage 2 if prompt is complete)
    │
-Stage 2: Adaptive Idea Suggestions ──► [HARD STOP GATE 1: You choose an idea or ask for MORE]
+Stage 2: Adaptive Ideas ───────────────► [HARD STOP GATE 1: 5 compact cards / 3–4 treatments; reply 2, 2+4, 2 9:16 silent, MORE, or 10]
    │
-Stage 3: Text + Image Storyboard ────► [HARD STOP GATE 2: Mode previews + HTML viewer; approve or edit]
+Stage 3: Init + Storyboard Preview ────► [HARD STOP GATE 2: Pacing/density lint + Clinical Fact Diff + HTML viewer; TTS deferred until approved]
    │
-Stage 4: Resumable Mode-Routed Scene Render (only renders changed/pending scenes)
+Stage 4: Post-Gate-2 Audio Lock (if TTS) + Resumable Scene Render (only renders changed/pending scenes)
    │
 Stage 5: 2-Pass -14 LUFS / Silent Mastering, Glossary-Locked Subtitles & Automated QA Gate
    │
-Stage 6: Final Delivery (final.mp4, .srt/.vtt, clinical_facts.md, contact sheet) + Single-Scene Revisions
+Stage 6: Final Handover Table (final.mp4, .srt/.vtt, clinical_facts.md, contact sheet) + 1-Line Single-Scene Revisions
 ```
 
 Key clinical safeguards built into every project:
@@ -186,14 +186,16 @@ When prompting Antigravity to make a video, you can provide **any subset** of th
 ## 5. Understanding the Two Approval Gates
 
 ### Gate 1 — Adaptive Idea Suggestions (Stage 2)
-- **If you did NOT provide a script:** The skill proposes **5–10 postgraduate clinical concepts** with Clinical Question, Target Level, Core Mechanism, Visual Execution Plan, and Clinical Takeaway.
-- **If you ALREADY provided a script or audio:** The skill keeps your medical text intact and proposes **3–5 distinct visual & pedagogical treatments** (e.g., *Mechanism-First Visual Lecture*, *Clinical Case Correlation*, *High-Yield Board Review*, *Anatomical Deep Dive*).
-- Reply with an option number, combine ideas (e.g., *"Use Treatment 1 with Treatment 3's summary table"*), or type **`MORE`** for new ideas.
+- **Two-Tier Intake & Turn-1 Fast-Track:** You only need to supply missing essentials (source content, format/duration preset, visual mode). Specialty, brand kit, `30 fps`, sound/subtitles, and `postgraduate` level are auto-inferred as smart defaults (and editable anytime). If your opening prompt already has those essentials, the skill jumps straight to Gate 1 in Turn 1.
+- **If you did NOT provide a script:** The skill proposes **5 compact postgraduate clinical concepts** by default (marking `⭐ Recommended`, with `10` available on demand) with a 1-line Spec Banner, clinical hook, visual execution plan, and takeaway.
+- **If you ALREADY provided a script or audio:** The skill keeps your medical text intact and proposes **3–4 distinct visual & pedagogical treatments** (*Mechanism-First Visual Lecture*, *Clinical Case Correlation*, *High-Yield Board Review*, *Anatomical Deep Dive*).
+- **Quick Reply Shorthand:** Reply with a number (`2`), blend (`2 + 4`), override specs in one line (`2, 9:16, silent, academic-journal-light`), `MORE` for 5 fresh ideas, or `10` to expand. Workspace initialization (`project_init.py`) happens *after* you pick.
 
 ### Gate 2 — Interactive Text + Image Storyboard Preview (Stage 3)
-Before rendering any final MP4, the skill runs `render_orchestrator.py <P> --preview` followed by `storyboard_build.py <P>` to produce:
-1. **`storyboard.md`** — Clean Markdown scene table (timecodes, narration/on-screen text, visual directives, callouts, citations).
-2. **`storyboard_viewer.html`** — Lightweight self-contained HTML viewer (with compact 768px JPEG-embedded preview stills and full HTML escaping for clinical expressions like `AVA < 1.0 cm²` and `LVP > 180 mmHg`).
+Before rendering any final MP4 (and **before** synthesizing AI TTS so clinical wording edits never waste TTS credits), the skill runs `render_orchestrator.py <P> --preview` followed by `storyboard_build.py <P>` to present a **Gate 2 Review Card** containing:
+1. **`storyboard.md` + Pacing & Visual-Density Checks:** Compact scene table plus automatic `lint_storyboard_pedagogy` checks flagging rushed (`> 165 WPM`) / slow (`< 95 WPM`) scenes or cluttered slides (`> 18` on-screen words or `> 4` callouts).
+2. **Clinical Fact Diff:** Explicitly separates your supplied ground-truth facts from supplemental verified claims (with PMIDs / specialty guidelines) and flags any unverified items at the top.
+3. **`storyboard_viewer.html`:** Lightweight self-contained HTML viewer (compact 768px JPEG-embedded preview stills and full HTML escaping for clinical expressions like `AVA < 1.0 cm²` and `LVP > 180 mmHg`).
 
 Inside `storyboard_viewer.html`, you can:
 - Switch between **Cards (Image + Text)** and **Compact Table** views.
@@ -201,7 +203,7 @@ Inside `storyboard_viewer.html`, you can:
 - Click **Approve Scene** or **Flag Edit** and type scene-specific notes (updates scene status live as you type).
 - Click **Copy Approval / Edit Summary** (with automatic fallback if browser clipboard access is restricted) and paste it back into chat.
 
-Only after you explicitly approve the storyboard (`storyboard_build.py <P> --approve`) does `render_orchestrator.py` unlock and build `output/final.mp4`.
+**Quick Gate 2 Shorthand:** Reply `APPROVE` (or `OK` / `LGTM`) to unlock Stage 4, or send concise edits such as `S02: 6s`, `S03: callout -> AVA < 1.0 cm²`, `S04: preset heart`, `swap S02 S03`, `drop S05`, `brand: academic-journal-light`, or `silent`. Only after you explicitly approve (`storyboard_build.py <P> --approve`) does Stage 4 synthesize deferred TTS (if used) and render `output/final.mp4`.
 
 ---
 

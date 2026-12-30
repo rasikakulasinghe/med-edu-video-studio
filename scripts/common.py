@@ -318,3 +318,50 @@ def validate_project_basic(project: dict[str, Any]) -> list[str]:
     if project.get("subtitles", {}).get("mode") not in valid_subs:
         errors.append("Invalid subtitles.mode")
     return errors
+
+
+def lint_storyboard_pedagogy(scenes: list[dict[str, Any]], sound_mode: str = "narration_only") -> list[str]:
+    """Check postgraduate pedagogical pacing (WPM) and visual slide-density guardrails."""
+    warnings: list[str] = []
+    for sc in scenes:
+        sid = str(sc.get("scene_id") or "?")
+        try:
+            dur = float(sc.get("duration_sec") or 0.0)
+        except (TypeError, ValueError):
+            dur = 0.0
+
+        if dur > 0:
+            if sound_mode == "silent":
+                txt = (sc.get("on_screen_text") or sc.get("subtitle_text") or "").strip()
+                words = len(txt.split())
+                wpm = words / (dur / 60.0)
+                if words >= 8 and wpm > 190.0:
+                    warnings.append(
+                        f"Scene {sid} silent reading pace is dense ({wpm:.0f} WPM; target <= 190 WPM with visual buffer)."
+                    )
+            else:
+                txt = (sc.get("narration") or sc.get("subtitle_text") or "").strip()
+                words = len(txt.split())
+                wpm = words / (dur / 60.0)
+                if words >= 6 and wpm > 165.0:
+                    warnings.append(
+                        f"Scene {sid} narration pacing is rushed ({wpm:.0f} WPM; target 130–165 WPM for medical clarity)."
+                    )
+                elif words >= 6 and dur >= 5.0 and wpm < 95.0:
+                    warnings.append(
+                        f"Scene {sid} narration pacing is slow ({wpm:.0f} WPM; check for excess dead air)."
+                    )
+
+        on_screen = (sc.get("on_screen_text") or "").strip()
+        os_words = len(on_screen.split())
+        if os_words > 18:
+            warnings.append(
+                f"Scene {sid} on_screen_text has {os_words} words (recommend <= 18 words to prevent slide clutter)."
+            )
+
+        callouts = sc.get("callouts") or []
+        if isinstance(callouts, list) and len(callouts) > 4:
+            warnings.append(
+                f"Scene {sid} has {len(callouts)} callouts (recommend <= 4 callouts per scene)."
+            )
+    return warnings

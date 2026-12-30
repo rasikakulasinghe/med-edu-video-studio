@@ -592,8 +592,9 @@ def test_skill_ops_cli(tmp_root: Path, rendered_project: Path) -> None:
     run([
         sys.executable, str(SCRIPTS / "project_init.py"), str(tts_proj),
         "--title", "Offline TTS Test", "--mode", "motion_graphic",
-        "--sound", "narration_only", "--subtitles", "off",
+        "--sound", "narration_only", "--subtitles", "off", "--level", "fellowship",
     ])
+    assert json.loads((tts_proj / "project.json").read_text(encoding="utf-8"))["intake"]["target_level"] == "fellowship"
     (tts_proj / "script.txt").write_text("Test clinical narration.\n", encoding="utf-8")
     ap_off = run(
         [sys.executable, str(SCRIPTS / "audio_pipeline.py"), str(tts_proj), "--tts", "gemini"],
@@ -601,7 +602,32 @@ def test_skill_ops_cli(tmp_root: Path, rendered_project: Path) -> None:
         env=off_env,
     )
     assert "offline mode" in ap_off.stderr.lower()
-    print("[PASS] skill_ops.py CLI parameters & MED_EDU_OFFLINE enforcement verified.")
+
+    # Pedagogical pacing (WPM) & slide-density linter checks in common.py, storyboard_build.py & skill_ops.py --qa
+    from common import lint_storyboard_pedagogy
+
+    dense_scenes = [{
+        "scene_id": "S01",
+        "title": "Overloaded Slide",
+        "duration_sec": 3.0,
+        "narration": "One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen",
+        "on_screen_text": " ".join(f"word{i}" for i in range(22)),
+        "visual_directive": "Crowded table.",
+        "callouts": ["C1", "C2", "C3", "C4", "C5"],
+    }]
+    p_warns = lint_storyboard_pedagogy(dense_scenes, sound_mode="narration_only")
+    assert any("rushed" in w for w in p_warns), f"Expected WPM warning, got: {p_warns}"
+    assert any("on_screen_text" in w for w in p_warns), f"Expected slide density warning, got: {p_warns}"
+    assert any("callouts" in w for w in p_warns), f"Expected callout density warning, got: {p_warns}"
+
+    (tts_proj / "storyboard.json").write_text(json.dumps({"scenes": dense_scenes}, indent=2), encoding="utf-8")
+    sb_res = run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(tts_proj)])
+    assert "Pacing/Density:" in sb_res.stdout and "[WARN]" in sb_res.stdout
+    assert "Pedagogical Pacing & Density Checks (WARN)" in (tts_proj / "storyboard.md").read_text(encoding="utf-8")
+    qa_ped = json.loads(run([sys.executable, ops, "--qa", str(tts_proj), "--json"]).stdout)
+    assert len(qa_ped["pedagogy_warnings"]) >= 3 and qa_ped["status"] == "PASS_WITH_WARNINGS"
+
+    print("[PASS] skill_ops.py CLI parameters, pedagogy linter & MED_EDU_OFFLINE enforcement verified.")
 
 
 if __name__ == "__main__":

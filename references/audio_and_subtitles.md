@@ -11,11 +11,14 @@
 ## 2. Narration Acquisition & Timing Rules
 
 1. **Pictures always follow the real voice:** Never time-stretch, speed-ramp, or pitch-shift a clinician's uploaded recording unless explicitly requested.
-2. **Audio-first intake:** Run `python3 <skill>/scripts/audio_pipeline.py <P> --audio <file>`. The script normalizes to 48 kHz mono `build/voice.wav`, measures exact duration via `ffprobe`, and creates `build/words.json`.
-3. **TTS fallback (when script is given without audio):**
-   - `kokoro` — free offline local neural narrator (no API key).
-   - `gemini` — requires `GEMINI_API_KEY` env var (default voice: `Charon`).
-   - `elevenlabs` — requires `ELEVENLABS_API_KEY` env var.
+2. **Audio-first intake (when user uploads audio):** Run `python3 <skill>/scripts/audio_pipeline.py <P> --audio <file>` right after workspace init. The script normalizes to 48 kHz mono `build/voice.wav`, measures exact duration via `ffprobe`, and creates `build/words.json`.
+3. **Defer TTS until after Gate 2 approval (when generating AI voiceover):**
+   - During Stage 3 (Gate 2 storyboard review), run `audio_pipeline.py <P> --estimate-only` so the clinician can edit medical wording, dosages, and scene pacing **without wasting TTS credits or regenerating audio**.
+   - Once Gate 2 is approved (`storyboard_build.py <P> --approve`), synthesize the approved `script.txt` via `--tts kokoro|gemini|elevenlabs` and adjust scene durations proportionally to measured `voice.wav` if total duration differs by `> 1.5 s`.
+   - Supported TTS providers:
+     - `kokoro` — free offline local neural narrator (no API key; works with `--offline`).
+     - `gemini` — requires `GEMINI_API_KEY` env var (default voice: `Charon`; blocked under `MED_EDU_OFFLINE=1`).
+     - `elevenlabs` — requires `ELEVENLABS_API_KEY` env var (blocked under `MED_EDU_OFFLINE=1`).
    - Write TTS-ready scripts: spell out tricky abbreviations if mispronounced, avoid raw em-dashes, and double-check drug/anatomical pronunciation.
 
 ## 3. Glossary-Locked Subtitles

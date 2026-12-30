@@ -60,6 +60,12 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--specialty", default="internal_medicine", help="Medical specialty tag.")
     parser.add_argument("--brand", default="clinical-dark-studio", help="Medical Brand Kit ID.")
+    parser.add_argument(
+        "--level",
+        default="postgraduate",
+        choices=["postgraduate", "fellowship", "residency", "undergraduate", "patient"],
+        help="Target medical audience level (default: postgraduate).",
+    )
     parser.add_argument("--topic", default="", help="Optional raw topic description.")
     parser.add_argument("--script-file", default="", help="Optional existing script path to copy in.")
     parser.add_argument("--audio-file", default="", help="Optional existing audio path to register.")
@@ -157,7 +163,7 @@ def main() -> int:
             "has_audio": has_audio,
             "source_audio_files": source_audio,
             "topic": args.topic or args.title,
-            "target_level": "postgraduate",
+            "target_level": args.level,
         },
         "video": {
             "mode": args.mode,

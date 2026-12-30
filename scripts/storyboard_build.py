@@ -16,6 +16,7 @@ from typing import Any
 from common import (
     TEMPLATES_DIR,
     hex_to_rgb,
+    lint_storyboard_pedagogy,
     load_brand_kit,
     load_json,
     load_project,
@@ -246,6 +247,18 @@ def main() -> int:
         md_lines.append(
             f"| `{sc['scene_id']}` | {sc['start_sec']:.1f}–{end_s:.1f}s | {_md_cell(sc['title'])} | {txt} | {vis} | {_md_cell(sc.get('citation_tag') or '—')} | `{sc['preview_image']}` |"
         )
+    pedagogy_warnings = lint_storyboard_pedagogy(scenes, project["audio"]["sound_mode"])
+    md_lines.append("")
+    if pedagogy_warnings:
+        md_lines.append("## Pedagogical Pacing & Density Checks (WARN)")
+        md_lines.append("")
+        for pw in pedagogy_warnings:
+            md_lines.append(f"- [WARN] {pw}")
+    else:
+        md_lines.append("## Pedagogical Pacing & Density Checks (OK)")
+        md_lines.append("")
+        md_lines.append("- All scenes meet postgraduate pacing (WPM) and visual density (<= 18 on-screen words, <= 4 callouts) targets.")
+
     md_path = project_dir / "storyboard.md"
     md_path.write_text("\n".join(md_lines) + "\n", encoding="utf-8")
 
@@ -259,6 +272,7 @@ def main() -> int:
         "clinical": project["clinical"],
         "brand_kit": project["brand_kit"],
         "total_duration_sec": total_dur,
+        "pedagogy_warnings": pedagogy_warnings,
         "scenes": viewer_scenes,
     }
     safe_json = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
@@ -269,6 +283,12 @@ def main() -> int:
     print(f"Storyboard built: {len(scenes)} scenes ({total_dur:.1f}s)")
     print(f"  Markdown : {md_path}")
     print(f"  HTML View: {html_path} ({html_path.stat().st_size // 1024} KB)")
+    if pedagogy_warnings:
+        print(f"  Pacing/Density: {len(pedagogy_warnings)} warning(s)")
+        for pw in pedagogy_warnings[:8]:
+            print(f"    [WARN] {pw}")
+    else:
+        print("  Pacing/Density: OK")
     if args.approve:
         print("  Gate 2   : APPROVED in project.json")
     return 0

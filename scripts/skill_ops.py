@@ -31,6 +31,7 @@ from common import (
     USER_BRANDS_DIR,
     contrast_ratio,
     detect_hardware,
+    lint_storyboard_pedagogy,
     load_brand_kit,
     load_json,
     load_project,
@@ -1078,6 +1079,7 @@ def cmd_qa(args: argparse.Namespace) -> int:
         c_primary, c_accent = 0.0, 0.0
 
     sb_path = project_dir / "storyboard.json"
+    pedagogy_warnings: list[str] = []
     if sb_path.exists():
         sb = load_json(sb_path)
         scenes = sb.get("scenes", [])
@@ -1097,6 +1099,8 @@ def cmd_qa(args: argparse.Namespace) -> int:
                 resolved = Path(ap) if Path(ap).is_absolute() else (project_dir / ap)
                 if not resolved.exists():
                     failures.append(f"Scene {sid} references missing asset_path: {ap}")
+        pedagogy_warnings = lint_storyboard_pedagogy(scenes, project["audio"]["sound_mode"])
+        warnings.extend(pedagogy_warnings)
     else:
         warnings.append("storyboard.json not found yet (pre-storyboard stage).")
 
@@ -1129,6 +1133,7 @@ def cmd_qa(args: argparse.Namespace) -> int:
         "status": status,
         "wcag_primary": c_primary,
         "wcag_accent": c_accent,
+        "pedagogy_warnings": pedagogy_warnings,
         "deliver_qa_ran": deliver_qa_ran,
         "deliver_qa_returncode": deliver_qa_rc,
         "failures": failures,
@@ -1137,6 +1142,7 @@ def cmd_qa(args: argparse.Namespace) -> int:
     lines = [
         f"=== Project QA Audit: {project.get('title')} ===",
         f"  Brand WCAG : primary={c_primary}:1, accent={c_accent}:1",
+        f"  Pedagogy   : {'OK' if not pedagogy_warnings else f'{len(pedagogy_warnings)} pacing/density warning(s)'}",
         f"  Final MP4  : {'audited via deliver_qa.py' if deliver_qa_ran else 'not rendered yet (pre-render structural QA only)'}",
     ]
     if deliver_qa_out:
