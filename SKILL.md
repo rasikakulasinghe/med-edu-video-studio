@@ -20,7 +20,7 @@ Flow: check the machine, ask what is missing, **Gate 1: idea**, storyboard with 
 
 1. **Two gates.** Stop after the ideas until the user picks one. Stop after the storyboard until the user approves it in their own words or on the card. The scripts refuse to make a voice or render an unapproved storyboard, and any later change to its content reopens Gate 2. Never pass `--approve` or `--accept-fallback` without the user's answer.
 2. **No guessed medicine.** The user's material comes first. Every other fact needs a source in `<P>/clinical_facts.md`; write `UNVERIFIED` where there is none, which blocks approval. Never invent numbers, doses or structures.
-3. **No guessed anatomy.** Name the model for each 3D scene. Built-in organs are schematic teaching models and say so on screen; use a real mesh for surgical or measured detail.
+3. **No guessed anatomy.** Name the model for each 3D scene. Prefer the bundled real models (`anatomy_model`: heart, kidney, liver, lungs, brain) and look up their names with `scripts/anatomy_library.py --find`; schematic organs say so on screen. Never sign a model off for the user.
 4. **Protect patients.** Ask the user to confirm that images, footage and text are de-identified before anything is sent to a cloud service.
 5. **Report honestly.** Say what ran, what failed and what is schematic. API keys live only in environment variables.
 6. **Save tokens.** Read a reference file only at its stage. Never read `storyboard_viewer.html`, `build/words.json` or `glossary.json`. Look at one contact sheet, not at every frame.

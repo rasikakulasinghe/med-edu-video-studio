@@ -56,6 +56,7 @@ const mimeTypes = {
 // Per-run 128-bit auth token + realpath symlink containment guard
 const sessionToken = crypto.randomBytes(16).toString("hex");
 const realEngineDir = fs.realpathSync(__dirname);
+const realLibraryDir = path.resolve(realEngineDir, "../../assets/anatomy");
 const realProjectDir = fs.realpathSync(projectDir);
 
 const server = http.createServer((req, res) => {
@@ -76,9 +77,9 @@ const server = http.createServer((req, res) => {
   }
 
   const urlPath = rawPath.slice(prefix.length);
-  const isProj = urlPath.startsWith("project/");
-  const resolvedBase = isProj ? realProjectDir : realEngineDir;
-  const rel = isProj ? urlPath.slice("project/".length) : urlPath.replace(/^\/+/, "");
+  const [resolvedBase, prefixLength] = urlPath.startsWith("project/") ? [realProjectDir, 8]
+    : urlPath.startsWith("anatomy/") ? [realLibraryDir, 8] : [realEngineDir, 0];
+  const rel = urlPath.slice(prefixLength).replace(/^\/+/, "");
   const candidatePath = path.resolve(resolvedBase, rel);
 
   let realTarget;
@@ -175,17 +176,26 @@ try {
       }
     }
 
+    let library = null;
+    if (scene.anatomy_model && !meshUrl) {
+      const info = JSON.parse(fs.readFileSync(path.join(realLibraryDir, scene.anatomy_model, "model.json"), "utf8"));
+      const alias = { ...info.either_side };
+      for (const s of info.structures) for (const other of s.synonyms || []) alias[other] = s.name;
+      library = { alias, landmarks: info.landmarks, section: info.section, solids: info.solids };
+      meshUrl = `${baseUrl}/anatomy/${encodeURIComponent(info.id)}/${info.file}`;
+    }
+
     let customSceneUrl = null;
     const customAbs = path.resolve(projectDir, scene.custom_scene_script || `scenes/${scene.scene_id}.mjs`);
     if (/\.m?js$/i.test(customAbs) && fs.existsSync(customAbs)) customSceneUrl = projectFileToUrl(customAbs);
     if (scene.custom_scene_script && !customSceneUrl) throw new Error(`${job.scene_id}: custom scene script not found: ${scene.custom_scene_script}`);
     if (!meshUrl && !customSceneUrl && !scene.anatomy_preset) {
-      throw new Error(`${job.scene_id}: no 3D model is named. Set anatomy_preset, or asset_path to a .glb, .gltf or .obj file.`);
+      throw new Error(`${job.scene_id}: no 3D model is named. Set anatomy_model or anatomy_preset, or asset_path to a .glb, .gltf or .obj file.`);
     }
 
     try {
       await page.evaluate((cfg) => window.loadAnatomyScene(cfg), {
-        title: scene.title, meshUrl, mtlUrl, customSceneUrl, preset: scene.anatomy_preset, width, height, fps, seconds: scene.duration_sec,
+        title: scene.title, library, hide: scene.hide_structures || [], seeThrough: scene.see_through_structures || [], meshUrl, mtlUrl, customSceneUrl, preset: scene.anatomy_preset, width, height, fps, seconds: scene.duration_sec,
         media: job.media, boxes: job.boxes || [], scaleBar: job.scale_bar || null,
         frameImage: job.frame_png ? `data:image/png;base64,${fs.readFileSync(job.frame_png).toString("base64")}` : null,
         camera: scene.camera || null, cutaway: scene.cutaway || null, motion: scene.motion || "orbit", modelRotation: scene.model_rotation || null,
@@ -223,9 +233,10 @@ try {
         ff.on("close", (code) => resolve(code ?? 0));
       });
 
+      let buf = null;
       for (let f = 0; f < totalFrames; f++) {
-        await page.evaluate(({ frame, total }) => window.seekFrame(frame, total), { frame: f, total: totalFrames });
-        const buf = await page.screenshot({ type: "jpeg", quality: 95 });
+        const changed = await page.evaluate(({ frame, total }) => window.seekFrame(frame, total), { frame: f, total: totalFrames });
+        if (changed || !buf) buf = await page.screenshot({ type: "jpeg", quality: 95 });
         if (!ff.stdin.write(buf)) {
           await new Promise((r) => ff.stdin.once("drain", r));
         }

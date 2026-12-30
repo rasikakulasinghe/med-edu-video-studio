@@ -133,6 +133,7 @@ def build_frame(
     marks_png: Path | None = None,
     media_size: tuple[int, int] | None = None,
     schematic: bool = False,
+    model_notes: tuple[str, ...] = (),
 ) -> FrameLayout:
     """Draw the frame around a picture: title, labels, source and disclaimer, none of it over the picture.
 
@@ -177,6 +178,7 @@ def build_frame(
         foot.append(("For medical education only", rgb("text_secondary")))
     if schematic:
         foot.append(("Schematic model, not to scale", rgb("text_secondary")))
+    foot += [(note, rgb("text_secondary")) for note in model_notes]
     bottom = h - max(band, bottom_pad)
     if foot:
         widths = [text_width(t, foot_size) for t, _ in foot]

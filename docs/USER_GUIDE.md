@@ -28,7 +28,7 @@ Ask in plain words: "Make a 45 second clip on the bundle branches for final year
 - Your approval belongs to the exact content. If words, pictures or labels change afterwards, you are asked again.
 - A 3D scene names its organ or model. Nothing is guessed from the title.
 - Subtitles use the words you approved. Possible misspellings are listed, never changed.
-- **Watch the clip before you publish it.** The program checks files, sizes, sound and consistency. It cannot judge medicine, and the built-in 3D organs are teaching schematics, not specimens.
+- **Watch the clip before you publish it.** The program checks files, sizes, sound and consistency. It cannot judge medicine, and the schematic 3D organs are drawings, not specimens. The real models come from single donors, so they do not show normal variation.
 
 ## 2. Install
 
@@ -102,7 +102,15 @@ Keys are read only from environment variables. Never paste a key into the chat.
 
 ### 3D anatomy
 
-Use your own model (GLB, glTF, OBJ, STL), or a built-in organ: heart, vessel, biliary tree, brain, kidney, lung, synapse, cell. Labels point to the structure they name; a dashed line means that it lies behind something. You can ask for a view (front, back, left, right, above, below), a section, or a beating heart at a given rate. A measured scale bar needs a real model whose unit you know.
+Three choices:
+
+- **Real models**, included: heart, left kidney, liver with biliary tree, lungs, brain. They come from open anatomy libraries, and their source is shown on screen. You can remove parts, make parts see-through, cut a section and show a scale bar in millimetres.
+- **Your own model** (GLB, glTF, OBJ, STL).
+- **Schematic organs**: heart (can beat), vessel, biliary tree, brain, kidney, lung, synapse, cell.
+
+`python3 <skill>/scripts/anatomy_library.py` lists the real models, `--show heart` lists the structures of one, and `--find "cystic duct"` searches all of them. Each clip says "Model not yet reviewed by a clinician" until a clinician has looked at the model. To record that review: `anatomy_library.py --sign-off heart --reviewer "Name, role"`. It lapses if the model file changes.
+
+ Labels point to the structure they name; a dashed line means that it lies behind something. You can ask for a view (front, back, left, right, above, below), a section, or a beating heart at a given rate. A scale bar for your own model needs its unit.
 
 ### Charts and pathways
 

@@ -1,0 +1,396 @@
+{
+ "id": "heart",
+ "title": "Heart",
+ "file": "model.glb",
+ "units": "mm",
+ "source": {
+  "title": "HuBMAP CCF 3D Reference Object Library",
+  "version": "v1.2",
+  "url": "https://hubmapconsortium.github.io/ccf/pages/ccf-3d-reference-library.html",
+  "origin": "Visible Human Project (US National Library of Medicine), female donor"
+ },
+ "licence": {
+  "name": "CC BY 4.0",
+  "url": "https://creativecommons.org/licenses/by/4.0/"
+ },
+ "credit": "3D model: HuBMAP CCF Reference Library (Visible Human Project), CC BY 4.0, adapted",
+ "citation": "Browne K, et al. HuBMAP CCF 3D Reference Object Library.",
+ "sha256": "da5eace2762178cd741c3a7a764b3b471e83e070a09e34e21c3d5e7fff9d10a4",
+ "changes": [
+  "Structures renamed to standard anatomical names and coloured by tissue; the source colours are not used.",
+  "Heart and thoracic vessels of the same donor joined into one model.",
+  "The source calls the posterior interventricular artery a branch of the circumflex artery, but its vessel joins the right coronary artery. It is named and grouped as a branch of the right coronary artery (right-dominant circulation).",
+  "Neck parts of the carotid, subclavian and brachiocephalic arteries left out."
+ ],
+ "not_in_model": [
+  "Chordae tendineae",
+  "Conducting system",
+  "Separate valve leaflets",
+  "Pericardium",
+  "Epicardial fat"
+ ],
+ "section": {
+  "axis": "z",
+  "through": [
+   26.72,
+   444.83,
+   -68.26
+  ]
+ },
+ "solids": [],
+ "review": {
+  "status": "not_reviewed",
+  "reviewer": null,
+  "date": null,
+  "sha256": null,
+  "notes": ""
+ },
+ "landmarks": {
+  "Apex of heart": [
+   94.2,
+   403.55,
+   -31.34
+  ],
+  "Apex": [
+   94.2,
+   403.55,
+   -31.34
+  ]
+ },
+ "either_side": {},
+ "structures": [
+  {
+   "name": "Left coronary artery",
+   "fma": "FMA50040",
+   "synonyms": [
+    "LCA"
+   ]
+  },
+  {
+   "name": "Right coronary artery",
+   "fma": "FMA50039",
+   "synonyms": [
+    "RCA"
+   ]
+  },
+  {
+   "name": "Papillary muscles",
+   "synonyms": [
+    "Papillary muscle"
+   ]
+  },
+  {
+   "name": "Cardiac veins",
+   "synonyms": [
+    "Cardiac vein"
+   ]
+  },
+  {
+   "name": "Pulmonary arteries",
+   "synonyms": [
+    "Pulmonary artery"
+   ]
+  },
+  {
+   "name": "Pulmonary veins",
+   "synonyms": [
+    "Pulmonary vein"
+   ]
+  },
+  {
+   "name": "Aorta",
+   "fma": "FMA3734"
+  },
+  {
+   "name": "Left ventricle",
+   "fma": "FMA7101",
+   "synonyms": [
+    "LV"
+   ]
+  },
+  {
+   "name": "Right ventricle",
+   "fma": "FMA7098",
+   "synonyms": [
+    "RV"
+   ]
+  },
+  {
+   "name": "Interventricular septum",
+   "synonyms": [
+    "Ventricular septum",
+    "IVS"
+   ]
+  },
+  {
+   "name": "Left atrium",
+   "fma": "FMA7097",
+   "synonyms": [
+    "LA"
+   ]
+  },
+  {
+   "name": "Right atrium",
+   "fma": "FMA7096",
+   "synonyms": [
+    "RA"
+   ]
+  },
+  {
+   "name": "Mitral valve",
+   "fma": "FMA7235",
+   "synonyms": [
+    "Bicuspid valve",
+    "Left atrioventricular valve"
+   ]
+  },
+  {
+   "name": "Tricuspid valve",
+   "fma": "FMA7234",
+   "synonyms": [
+    "Right atrioventricular valve"
+   ]
+  },
+  {
+   "name": "Aortic valve",
+   "fma": "FMA7236"
+  },
+  {
+   "name": "Pulmonary valve",
+   "fma": "FMA7246",
+   "synonyms": [
+    "Pulmonic valve"
+   ]
+  },
+  {
+   "name": "Anterolateral papillary muscle",
+   "part_of": "Papillary muscles"
+  },
+  {
+   "name": "Posteromedial papillary muscle",
+   "part_of": "Papillary muscles"
+  },
+  {
+   "name": "Anterior papillary muscle of right ventricle",
+   "part_of": "Papillary muscles",
+   "fma": "FMA7260"
+  },
+  {
+   "name": "Posterior papillary muscle of right ventricle",
+   "part_of": "Papillary muscles",
+   "fma": "FMA7261"
+  },
+  {
+   "name": "Septal papillary muscle of right ventricle",
+   "part_of": "Papillary muscles",
+   "fma": "FMA7262"
+  },
+  {
+   "name": "Ascending aorta",
+   "part_of": "Aorta",
+   "fma": "FMA3736"
+  },
+  {
+   "name": "Arch of aorta",
+   "part_of": "Aorta",
+   "fma": "FMA3768",
+   "synonyms": [
+    "Aortic arch"
+   ]
+  },
+  {
+   "name": "Descending aorta",
+   "part_of": "Aorta",
+   "fma": "FMA3784",
+   "synonyms": [
+    "Thoracic aorta",
+    "Descending thoracic aorta"
+   ]
+  },
+  {
+   "name": "Brachiocephalic artery",
+   "fma": "FMA3932",
+   "synonyms": [
+    "Brachiocephalic trunk",
+    "Innominate artery"
+   ]
+  },
+  {
+   "name": "Left common carotid artery",
+   "fma": "FMA4058"
+  },
+  {
+   "name": "Left subclavian artery",
+   "fma": "FMA4694"
+  },
+  {
+   "name": "Pulmonary trunk",
+   "part_of": "Pulmonary arteries",
+   "fma": "FMA8612",
+   "synonyms": [
+    "Main pulmonary artery"
+   ]
+  },
+  {
+   "name": "Left pulmonary artery",
+   "part_of": "Pulmonary arteries",
+   "fma": "FMA50873"
+  },
+  {
+   "name": "Right pulmonary artery",
+   "part_of": "Pulmonary arteries",
+   "fma": "FMA50872"
+  },
+  {
+   "name": "Left superior pulmonary vein",
+   "part_of": "Pulmonary veins",
+   "fma": "FMA49916"
+  },
+  {
+   "name": "Left inferior pulmonary vein",
+   "part_of": "Pulmonary veins",
+   "fma": "FMA49913"
+  },
+  {
+   "name": "Right superior pulmonary vein",
+   "part_of": "Pulmonary veins",
+   "fma": "FMA49914"
+  },
+  {
+   "name": "Right inferior pulmonary vein",
+   "part_of": "Pulmonary veins",
+   "fma": "FMA49911"
+  },
+  {
+   "name": "Superior vena cava",
+   "fma": "FMA4720",
+   "synonyms": [
+    "SVC"
+   ]
+  },
+  {
+   "name": "Inferior vena cava",
+   "fma": "FMA10951",
+   "synonyms": [
+    "IVC"
+   ]
+  },
+  {
+   "name": "Left main coronary artery",
+   "part_of": "Left coronary artery",
+   "synonyms": [
+    "Left main stem",
+    "LMCA",
+    "Left main"
+   ]
+  },
+  {
+   "name": "Anterior interventricular artery",
+   "part_of": "Left coronary artery",
+   "synonyms": [
+    "Left anterior descending artery",
+    "LAD",
+    "LAD artery",
+    "Left anterior descending",
+    "Anterior interventricular branch of left coronary artery"
+   ]
+  },
+  {
+   "name": "Diagonal branch",
+   "part_of": "Left coronary artery",
+   "synonyms": [
+    "Diagonal artery",
+    "D1"
+   ]
+  },
+  {
+   "name": "Circumflex artery",
+   "part_of": "Left coronary artery",
+   "synonyms": [
+    "Left circumflex artery",
+    "LCx",
+    "LCX",
+    "Circumflex branch of left coronary artery"
+   ]
+  },
+  {
+   "name": "Left marginal artery",
+   "part_of": "Left coronary artery",
+   "synonyms": [
+    "Obtuse marginal artery",
+    "OM1",
+    "Obtuse marginal branch"
+   ]
+  },
+  {
+   "name": "Trunk of right coronary artery",
+   "part_of": "Right coronary artery",
+   "fma": "FMA3802"
+  },
+  {
+   "name": "Right marginal artery",
+   "part_of": "Right coronary artery",
+   "synonyms": [
+    "Acute marginal artery"
+   ]
+  },
+  {
+   "name": "Posterior interventricular artery",
+   "part_of": "Right coronary artery",
+   "synonyms": [
+    "Posterior descending artery",
+    "PDA",
+    "PIV artery"
+   ]
+  },
+  {
+   "name": "Posterolateral branch",
+   "part_of": "Right coronary artery",
+   "synonyms": [
+    "Posterior left ventricular branch",
+    "PLV"
+   ]
+  },
+  {
+   "name": "Coronary sinus",
+   "part_of": "Cardiac veins",
+   "fma": "FMA4706"
+  },
+  {
+   "name": "Great cardiac vein",
+   "part_of": "Cardiac veins",
+   "fma": "FMA4707"
+  },
+  {
+   "name": "Middle cardiac vein",
+   "part_of": "Cardiac veins",
+   "fma": "FMA4713"
+  },
+  {
+   "name": "Small cardiac vein",
+   "part_of": "Cardiac veins",
+   "fma": "FMA4714"
+  },
+  {
+   "name": "Anterior cardiac vein",
+   "part_of": "Cardiac veins",
+   "synonyms": [
+    "Anterior vein of right ventricle"
+   ]
+  },
+  {
+   "name": "Left marginal vein",
+   "part_of": "Cardiac veins",
+   "fma": "FMA4708"
+  },
+  {
+   "name": "Posterior vein of left ventricle",
+   "part_of": "Cardiac veins",
+   "fma": "FMA4712"
+  },
+  {
+   "name": "Oblique vein of left atrium",
+   "part_of": "Cardiac veins"
+  }
+ ]
+}

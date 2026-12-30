@@ -10,7 +10,9 @@ from __future__ import annotations
 import argparse
 import contextlib
 import copy
+import hashlib
 import io
+import json
 import math
 import os
 import re
@@ -26,9 +28,12 @@ ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = ROOT / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
+import anatomy_library  # noqa: E402
 import audio_pipeline  # noqa: E402
+from anatomy_library import is_reviewed, load_model, lookup, model_names, plain  # noqa: E402
 from clinical_glossary import apply_spelling, correct_text_with_glossary  # noqa: E402
 from common import approval_problem, audio_peak_db, load_json, probe_media_duration, save_json, scene_content_hash  # noqa: E402
+from render_orchestrator import library_notes  # noqa: E402
 from storyboard_checks import ORGAN_PRESETS, check_graphic, validate_storyboard  # noqa: E402
 
 
@@ -122,6 +127,90 @@ def test_schema_file_matches_code(root: Path) -> None:
     assert {x for x in scene["anatomy_preset"]["enum"] if x} == set(ORGAN_PRESETS)
     built = re.search(r"export const PRESETS = \{(.*?)\}", (ROOT / "engine/threejs-anatomy/presets.mjs").read_text(encoding="utf-8"), re.S)
     assert set(re.findall(r"(\w+):", built.group(1))) == set(ORGAN_PRESETS)
+
+
+# --- Library of real models ------------------------------------------------------------------------------------------
+
+def glb_document(path: Path) -> dict:
+    raw = path.read_bytes()
+    return json.loads(raw[20:20 + int.from_bytes(raw[12:16], "little")])
+
+
+def test_library_records_match_the_models(root: Path) -> None:
+    assert set(model_names()) == {"heart", "kidney", "liver", "lungs", "brain"}
+    schema = load_json(ROOT / "templates" / "project_schema.json")["properties"]["scenes"]["items"]["properties"]
+    assert {x for x in schema["anatomy_model"]["enum"] if x} == set(model_names())
+    for name in model_names():
+        info = load_model(name)
+        # Allowed: free for any use, with credit.
+        assert info["licence"]["name"] in {"CC BY 4.0", "CC0 1.0", "Public domain"}, name
+        assert info["credit"] and info["licence"]["name"] in info["credit"] and info["source"]["url"].startswith("https://") and info["changes"], name
+        path = anatomy_library.model_file(name)
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == info["sha256"], name
+        doc = glb_document(path)
+        assert len(doc["nodes"]) == len({n["name"] for n in doc["nodes"]}), name
+        assert {n["name"] for n in doc["nodes"]} == {s["name"] for s in info["structures"]}, name
+
+
+def test_library_names_are_unambiguous(root: Path) -> None:
+    for name in model_names():
+        info = load_model(name)
+        own = {plain(s["name"]) for s in info["structures"]}
+        seen: dict[str, str] = {}
+        for s in info["structures"]:
+            for other in map(plain, s.get("synonyms", [])):
+                assert other not in own and seen.setdefault(other, s["name"]) == s["name"], (name, other, s["name"], seen.get(other))
+    heart = lookup(load_model("heart"))
+    assert heart["lad"] == heart["left anterior descending artery"] == "Anterior interventricular artery"
+    assert lookup(load_model("lungs"))["rml"] == "Middle lobe of right lung"
+
+
+def test_library_left_and_right(root: Path) -> None:
+    """+x is the patient's left. Two of the sources had sides exchanged."""
+    for name, least in {"heart": 3, "liver": 2, "lungs": 8, "brain": 90}.items():
+        doc = glb_document(anatomy_library.model_file(name))
+        middle = {}
+        for n in doc["nodes"]:
+            if "mesh" in n:
+                a = doc["accessors"][doc["meshes"][n["mesh"]]["primitives"][0]["attributes"]["POSITION"]]
+                middle[n["name"]] = (a["min"][0] + a["max"][0]) / 2
+        pairs = [(k, "Right " + k[5:]) for k in middle if k.startswith("Left ") and "Right " + k[5:] in middle]
+        assert len(pairs) >= least, (name, len(pairs))
+        wrong = [k for k, r in pairs if middle[k] <= middle[r]]
+        assert not wrong, (name, wrong)
+
+
+def test_library_scene_is_checked(root: Path) -> None:
+    scene = {"anatomy_model": "heart", "scale_bar": "10 mm", "callouts": ["LAD", {"text": "Main artery", "anchor": "Pulmonary trunk"}]}
+    assert not problems("3d_anatomy", scene, root)
+    assert "similar: Mitral valve" in problems("3d_anatomy", {"anatomy_model": "heart", "callouts": [{"text": "x", "anchor": "mitral vlave"}]}, root)
+    assert "no 'spleen'" in problems("3d_anatomy", {"anatomy_model": "spleen"}, root)
+    assert "one model only" in problems("3d_anatomy", {"anatomy_model": "heart", "anatomy_preset": "heart"}, root)
+    assert "pulse" in problems("3d_anatomy", {"anatomy_model": "heart", "motion": "pulse"}, root)
+    assert "hide_structures" in problems("3d_anatomy", {"anatomy_model": "liver", "hide_structures": ["Spleen"]}, root)
+    assert not problems("3d_anatomy", {"anatomy_model": "liver", "hide_structures": ["Liver"], "see_through_structures": ["Pancreas"]}, root)
+
+
+def test_library_sign_off_belongs_to_one_file(root: Path) -> None:
+    kept = anatomy_library.LIBRARY
+    try:
+        shutil.copytree(kept / "kidney", root / "library" / "kidney")
+        anatomy_library.LIBRARY = root / "library"
+        record = root / "library" / "kidney" / "model.json"
+        data = json.loads(record.read_text(encoding="utf-8"))
+        data["review"] = {"status": "not_reviewed", "reviewer": None, "date": None, "sha256": None, "notes": ""}
+        record.write_text(json.dumps(data), encoding="utf-8")
+        assert not is_reviewed(load_model("kidney"))
+        assert any("not yet reviewed" in n for n in library_notes({"anatomy_model": "kidney"}))
+        data["review"] = {"status": "signed_off", "reviewer": "A. Tester, nephrologist", "date": "2026-01-01", "sha256": data["sha256"], "notes": ""}
+        record.write_text(json.dumps(data) + " ", encoding="utf-8")
+        assert is_reviewed(load_model("kidney"))
+        assert library_notes({"anatomy_model": "kidney"}) == (data["credit"],)  # the credit always stays
+        with open(root / "library" / "kidney" / "model.glb", "ab") as fh:
+            fh.write(b"\0")
+        assert not is_reviewed(load_model("kidney"))
+    finally:
+        anatomy_library.LIBRARY = kept
 
 
 # --- Words -----------------------------------------------------------------------------------------------------------
@@ -346,6 +435,36 @@ def live_every_named_structure(root: Path) -> None:
     out = cli("render_orchestrator.py", p, "--preview")
     assert "pillow" not in out and "text_card" not in out, out[-1500:]
     assert out.count("3d_viewport_still") == len(scenes), out[-1500:]
+
+
+def live_every_library_name(root: Path) -> None:
+    scenes = []
+    for model in model_names():
+        info = load_model(model)
+        names = [s["name"] for s in info["structures"]] + list(info["landmarks"]) + list(info["either_side"])[:12]
+        for i in range(0, len(names), 7):
+            scenes.append({"scene_id": f"S{len(scenes) + 1:02d}", "anatomy_model": model, "title": model, "motion": "static",
+                           "callouts": [{"text": f"{i + k}", "anchor": n} for k, n in enumerate(names[i:i + 7])]})
+    p = new_project(root, "library", "3d_anatomy", scenes)
+    out = cli("render_orchestrator.py", p, "--preview")
+    assert out.count("3d_viewport_still") == len(scenes), out[-1500:]
+
+
+def live_library_section(root: Path) -> None:
+    """The cut face of a real model is filled, and hidden or glass parts change the picture."""
+    from PIL import Image, ImageChops
+    cut = {"enabled": True}
+    p = new_project(root, "cut", "3d_anatomy", [
+        {"anatomy_model": "brain", "camera": {"view": "anterior"}, "cutaway": {**cut, "axis": "z", "end": 0.1}, "motion": "static"},
+        {"anatomy_model": "liver", "motion": "static"},
+        {"anatomy_model": "liver", "motion": "static", "hide_structures": ["Liver"], "callouts": ["Common bile duct"]},
+        {"anatomy_model": "liver", "motion": "static", "see_through_structures": ["Liver"], "callouts": ["Common bile duct"]},
+    ])
+    cli("render_orchestrator.py", p, "--preview")
+    pics = [Image.open(p / f"build/previews/S0{i}.png").convert("RGB") for i in (1, 2, 3, 4)]
+    white = sum(n for n, (r, g, b) in pics[0].getcolors(1 << 24) if r > 225 and 210 < g < 245 and 195 < b < 235)
+    assert white > 0.02 * pics[0].width * pics[0].height, white  # white matter shows only on a filled cut face
+    assert ImageChops.difference(pics[1], pics[2]).getbbox() and ImageChops.difference(pics[1], pics[3]).getbbox()
 
 
 def live_wrong_structure_is_refused(root: Path) -> None:

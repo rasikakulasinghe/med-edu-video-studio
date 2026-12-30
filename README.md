@@ -8,7 +8,7 @@ You pick an idea, approve a storyboard with real previews, and get a checked vid
 
 | Kind of clip | What is drawn |
 | :--- | :--- |
-| **3D anatomy** | Your GLB, glTF, OBJ or STL model, or eight built-in schematic models (heart, vessel, biliary tree, brain, kidney, lung, synapse, cell): true anatomical views, sections, a heart that beats in phase, and labels that point to the structure |
+| **3D anatomy** | Five real models from human bodies (heart, left kidney, liver with biliary tree, lungs, brain) with more than 500 named structures, your own GLB, glTF, OBJ or STL model, or eight schematic models (heart, vessel, biliary tree, brain, kidney, lung, synapse, cell): true anatomical views, sections, a heart that beats in phase, and labels that point to the structure |
 | **Motion graphic** | Line charts, loops (pressure-volume, flow-volume), bar charts with error bars, pathways, decision algorithms, tables |
 | **Still image** | Scans, histology, ECGs and plates, never cropped or stretched, with pointing labels, source and side markers visible |
 | **Clinical footage** | Your clips or licensed stock with labels and source |
@@ -19,7 +19,7 @@ Sound can be off, your own recording, a free offline voice, a cloud voice, or mu
 
 - Facts that you did not supply need a source; anything marked `UNVERIFIED` blocks approval.
 - Approval belongs to the exact content. A later change to words, pictures or labels reopens it.
-- The organ in a 3D scene is always named, never guessed. Built-in organs say on screen that they are schematic.
+- The organ in a 3D scene is always named, never guessed. Real models show their source, and say so until a clinician has reviewed them. Schematic organs say that they are schematic.
 - Subtitles never replace one medical word with another. Possible misspellings are listed for you.
 - The quality check fails for missing engines, cut-off audio, out-of-date parts and wrong sizes.
 - **A clinician must still check the content.** The software cannot judge medicine.
@@ -78,3 +78,4 @@ Everything works without a paid service. Keys are read only from environment var
 
 - [User Guide](./docs/USER_GUIDE.md) · [Architecture Guide](./docs/ARCHITECTURE.md) · [Changelog](./CHANGELOG.md) · [Agent instructions](./SKILL.md)
 - Bundled fonts: Noto Sans, SIL Open Font License (`assets/fonts/OFL.txt`)
+- Bundled anatomy: HuBMAP, Allen Institute and BodyParts3D, CC BY 4.0, adapted; see [sources and changes](./assets/anatomy/README.md)

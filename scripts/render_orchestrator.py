@@ -29,6 +29,7 @@ from common import (
     scene_content_hash,
     which_any,
 )
+from anatomy_library import is_reviewed, load_model
 from overlay import build_frame, caption_band_px, draw_text, has_anchored_callouts, line_height, wrap_px
 from storyboard_checks import SCALE_RE, STILL_SPECIALTIES, custom_script, scene_asset, scene_engines, validate_storyboard
 
@@ -479,6 +480,14 @@ def _has_gpu_env(has_gpu: bool) -> dict[str, str]:
 _METRES = {"nm": 1e-9, "um": 1e-6, "mm": 1e-3, "cm": 1e-2, "m": 1.0}
 
 
+def library_notes(scene: dict[str, Any]) -> tuple[str, ...]:
+    """What the picture must say about a library model: the credit that its licence asks for, and a missing review."""
+    library = load_model(scene.get("anatomy_model"))
+    if library is None:
+        return ()
+    return (library["credit"],) if is_reviewed(library) else (library["credit"], "Model not yet reviewed by a clinician")
+
+
 def threejs_job(
     scene: dict[str, Any], project: dict[str, Any], brand: dict[str, Any], project_dir: Path, out_path: Path, still: bool
 ) -> dict[str, Any]:
@@ -487,13 +496,14 @@ def threejs_job(
     if scene.get("frame") is not False:
         png = project_dir / "build" / f".frame_{scene['scene_id']}_{os.getpid()}.png"
         preset_only = scene_asset(scene, project_dir) is None and custom_script(scene, project_dir, "mjs") is None
-        layout = build_frame(scene, project, brand, png, schematic=preset_only)
+        notes = library_notes(scene) if preset_only else ()
+        layout = build_frame(scene, project, brand, png, schematic=preset_only and not notes, model_notes=notes)
         x, y, w, h = layout.media
         job.update(frame_png=str(png), media={"x": x, "y": y, "w": w, "h": h}, boxes=layout.boxes)
     match = SCALE_RE.match(str(scene.get("scale_bar") or ""))
     if match:
         unit = match.group(2).replace("µ", "u").replace("μ", "u")
-        value = float(match.group(1)) * _METRES[unit] / _METRES[scene["model_units"]]
+        value = float(match.group(1)) * _METRES[unit] / _METRES[scene.get("model_units") or "mm"]
         job["scale_bar"] = {"text": str(scene["scale_bar"]).strip(), "value": value}
     return job
 

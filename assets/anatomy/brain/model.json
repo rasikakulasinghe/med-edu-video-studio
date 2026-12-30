@@ -1,0 +1,2007 @@
+{
+ "id": "brain",
+ "title": "Brain",
+ "file": "model.glb",
+ "units": "mm",
+ "source": {
+  "title": "HuBMAP CCF 3D Reference Object Library",
+  "version": "v1.2",
+  "url": "https://hubmapconsortium.github.io/ccf/pages/ccf-3d-reference-library.html",
+  "origin": "Allen Human Reference Atlas 3D, 2020 (Allen Institute), 34-year-old female donor"
+ },
+ "licence": {
+  "name": "CC BY 4.0",
+  "url": "https://creativecommons.org/licenses/by/4.0/"
+ },
+ "credit": "3D model: Allen Human Reference Atlas 3D, 2020, via HuBMAP CCF, CC BY 4.0, adapted",
+ "citation": "Ding SL, et al. Allen Human Reference Atlas - 3D, 2020. RRID:SCR_017764; Ding SL, et al. Comprehensive cellular-resolution atlas of the adult human brain. J Comp Neurol 2016;524:3127-481.",
+ "sha256": "8aa082e91d4f000ebc00b907d0260707ba6221386bbd0e28baa09463f173d352",
+ "changes": [
+  "Structures renamed to standard anatomical names and coloured by tissue; the source colours are not used.",
+  "Eight neighbouring parts carry each other's names in the source (posteroventral putamen, atrium of lateral ventricle, paracingulate gyrus, rostral gyrus, frontomarginal gyrus, frontal pole, optic radiation, perirhinal gyrus). They are renamed by their position and shape.",
+  "In the source the hemisphere named left lies on the right side of the body; the names are exchanged here.",
+  "The source describes one hemisphere; the other one is nearly its mirror image, so this model shows no natural asymmetry.",
+  "Turned by about 3 degrees so that the median plane is exact.",
+  "Gyri grouped into lobes and nuclei into their parent structure.",
+  "Surface simplified to about a third of the triangles."
+ ],
+ "not_in_model": [
+  "Arteries, including the circle of Willis",
+  "Veins and dural sinuses",
+  "Cranial nerves other than the olfactory and optic pathway",
+  "Meninges",
+  "Pituitary gland",
+  "Internal capsule as a separate part"
+ ],
+ "section": {
+  "axis": "x",
+  "through": [
+   -0.4,
+   749.41,
+   -65.14
+  ],
+  "mirror": true
+ },
+ "solids": [],
+ "review": {
+  "status": "not_reviewed",
+  "reviewer": null,
+  "date": null,
+  "sha256": null,
+  "notes": ""
+ },
+ "landmarks": {},
+ "either_side": {
+  "Cerebral cortex": [
+   "Left cerebral cortex",
+   "Right cerebral cortex"
+  ],
+  "Frontal lobe": [
+   "Left frontal lobe",
+   "Right frontal lobe"
+  ],
+  "Parietal lobe": [
+   "Left parietal lobe",
+   "Right parietal lobe"
+  ],
+  "Temporal lobe": [
+   "Left temporal lobe",
+   "Right temporal lobe"
+  ],
+  "Occipital lobe": [
+   "Left occipital lobe",
+   "Right occipital lobe"
+  ],
+  "Limbic lobe": [
+   "Left limbic lobe",
+   "Right limbic lobe"
+  ],
+  "Insula": [
+   "Left insula",
+   "Right insula"
+  ],
+  "Caudate nucleus": [
+   "Left caudate nucleus",
+   "Right caudate nucleus"
+  ],
+  "Putamen": [
+   "Left putamen",
+   "Right putamen"
+  ],
+  "Globus pallidus": [
+   "Left globus pallidus",
+   "Right globus pallidus"
+  ],
+  "Hippocampus": [
+   "Left hippocampus",
+   "Right hippocampus"
+  ],
+  "Amygdala": [
+   "Left amygdala",
+   "Right amygdala"
+  ],
+  "Thalamus": [
+   "Left thalamus",
+   "Right thalamus"
+  ],
+  "Hypothalamus": [
+   "Left hypothalamus",
+   "Right hypothalamus"
+  ],
+  "Lateral ventricle": [
+   "Left lateral ventricle",
+   "Right lateral ventricle"
+  ],
+  "Precentral gyrus": [
+   "Left precentral gyrus",
+   "Right precentral gyrus"
+  ],
+  "Primary motor cortex": [
+   "Left precentral gyrus",
+   "Right precentral gyrus"
+  ],
+  "Superior frontal gyrus": [
+   "Left superior frontal gyrus",
+   "Right superior frontal gyrus"
+  ],
+  "Middle frontal gyrus": [
+   "Left middle frontal gyrus",
+   "Right middle frontal gyrus"
+  ],
+  "Triangular part of inferior frontal gyrus": [
+   "Left triangular part of inferior frontal gyrus",
+   "Right triangular part of inferior frontal gyrus"
+  ],
+  "Opercular part of inferior frontal gyrus": [
+   "Left opercular part of inferior frontal gyrus",
+   "Right opercular part of inferior frontal gyrus"
+  ],
+  "Straight gyrus": [
+   "Left straight gyrus",
+   "Right straight gyrus"
+  ],
+  "Medial orbital gyrus": [
+   "Left medial orbital gyrus",
+   "Right medial orbital gyrus"
+  ],
+  "Anterior intermediate orbital gyrus": [
+   "Left anterior intermediate orbital gyrus",
+   "Right anterior intermediate orbital gyrus"
+  ],
+  "Posterior intermediate orbital gyrus": [
+   "Left posterior intermediate orbital gyrus",
+   "Right posterior intermediate orbital gyrus"
+  ],
+  "Lateral orbital gyrus": [
+   "Left lateral orbital gyrus",
+   "Right lateral orbital gyrus"
+  ],
+  "Paracentral lobule rostral part": [
+   "Left paracentral lobule rostral part",
+   "Right paracentral lobule rostral part"
+  ],
+  "Frontal operculum": [
+   "Left frontal operculum",
+   "Right frontal operculum"
+  ],
+  "Frontomarginal gyrus": [
+   "Left frontomarginal gyrus",
+   "Right frontomarginal gyrus"
+  ],
+  "Frontal pole": [
+   "Left frontal pole",
+   "Right frontal pole"
+  ],
+  "Rostral gyrus": [
+   "Left rostral gyrus",
+   "Right rostral gyrus"
+  ],
+  "Postcentral gyrus": [
+   "Left postcentral gyrus",
+   "Right postcentral gyrus"
+  ],
+  "Primary somatosensory cortex": [
+   "Left postcentral gyrus",
+   "Right postcentral gyrus"
+  ],
+  "Superior parietal lobule": [
+   "Left superior parietal lobule",
+   "Right superior parietal lobule"
+  ],
+  "Supramarginal gyrus": [
+   "Left supramarginal gyrus",
+   "Right supramarginal gyrus"
+  ],
+  "Angular gyrus": [
+   "Left angular gyrus",
+   "Right angular gyrus"
+  ],
+  "Precuneus": [
+   "Left precuneus",
+   "Right precuneus"
+  ],
+  "Paracentral lobule caudal part": [
+   "Left paracentral lobule caudal part",
+   "Right paracentral lobule caudal part"
+  ],
+  "Parietal operculum": [
+   "Left parietal operculum",
+   "Right parietal operculum"
+  ],
+  "Superior temporal gyrus": [
+   "Left superior temporal gyrus",
+   "Right superior temporal gyrus"
+  ],
+  "Middle temporal gyrus": [
+   "Left middle temporal gyrus",
+   "Right middle temporal gyrus"
+  ],
+  "Inferior temporal gyrus": [
+   "Left inferior temporal gyrus",
+   "Right inferior temporal gyrus"
+  ],
+  "Temporal part of fusiform gyrus": [
+   "Left temporal part of fusiform gyrus",
+   "Right temporal part of fusiform gyrus"
+  ],
+  "Transverse temporal gyrus": [
+   "Left transverse temporal gyrus",
+   "Right transverse temporal gyrus"
+  ],
+  "Heschl gyrus": [
+   "Left transverse temporal gyrus",
+   "Right transverse temporal gyrus"
+  ],
+  "Planum temporale": [
+   "Left planum temporale",
+   "Right planum temporale"
+  ],
+  "Temporal pole": [
+   "Left temporal pole",
+   "Right temporal pole"
+  ],
+  "Planum polare": [
+   "Left planum polare",
+   "Right planum polare"
+  ],
+  "Perirhinal gyrus": [
+   "Left perirhinal gyrus",
+   "Right perirhinal gyrus"
+  ],
+  "Occipital pole": [
+   "Left occipital pole",
+   "Right occipital pole"
+  ],
+  "Cuneus": [
+   "Left cuneus",
+   "Right cuneus"
+  ],
+  "Lingual gyrus": [
+   "Left lingual gyrus",
+   "Right lingual gyrus"
+  ],
+  "Occipital part of fusiform gyrus": [
+   "Left occipital part of fusiform gyrus",
+   "Right occipital part of fusiform gyrus"
+  ],
+  "Inferior occipital gyrus": [
+   "Left inferior occipital gyrus",
+   "Right inferior occipital gyrus"
+  ],
+  "Superior occipital gyrus": [
+   "Left superior occipital gyrus",
+   "Right superior occipital gyrus"
+  ],
+  "Anterior cingulate gyrus": [
+   "Left anterior cingulate gyrus",
+   "Right anterior cingulate gyrus"
+  ],
+  "Posterior cingulate gyrus": [
+   "Left posterior cingulate gyrus",
+   "Right posterior cingulate gyrus"
+  ],
+  "Isthmus of cingulate gyrus": [
+   "Left isthmus of cingulate gyrus",
+   "Right isthmus of cingulate gyrus"
+  ],
+  "Subcallosal gyrus": [
+   "Left subcallosal gyrus",
+   "Right subcallosal gyrus"
+  ],
+  "Anterior parahippocampal gyrus": [
+   "Left anterior parahippocampal gyrus",
+   "Right anterior parahippocampal gyrus"
+  ],
+  "Posterior parahippocampal gyrus": [
+   "Left posterior parahippocampal gyrus",
+   "Right posterior parahippocampal gyrus"
+  ],
+  "Gyrus ambiens": [
+   "Left gyrus ambiens",
+   "Right gyrus ambiens"
+  ],
+  "Piriform region": [
+   "Left piriform region",
+   "Right piriform region"
+  ],
+  "Paracingulate gyrus": [
+   "Left paracingulate gyrus",
+   "Right paracingulate gyrus"
+  ],
+  "Lateral olfactory gyrus": [
+   "Left lateral olfactory gyrus",
+   "Right lateral olfactory gyrus"
+  ],
+  "Long insular gyri": [
+   "Left long insular gyri",
+   "Right long insular gyri"
+  ],
+  "Short insular gyri": [
+   "Left short insular gyri",
+   "Right short insular gyri"
+  ],
+  "Limen insula": [
+   "Left limen insula",
+   "Right limen insula"
+  ],
+  "Frontal agranular insular cortex": [
+   "Left frontal agranular insular cortex",
+   "Right frontal agranular insular cortex"
+  ],
+  "Temporal agranular insular cortex": [
+   "Left temporal agranular insular cortex",
+   "Right temporal agranular insular cortex"
+  ],
+  "Head of caudate": [
+   "Left head of caudate",
+   "Right head of caudate"
+  ],
+  "Body of caudate": [
+   "Left body of caudate",
+   "Right body of caudate"
+  ],
+  "Tail of caudate": [
+   "Left tail of caudate",
+   "Right tail of caudate"
+  ],
+  "Putamen, remaining part": [
+   "Left putamen, remaining part",
+   "Right putamen, remaining part"
+  ],
+  "Posteroventral putamen": [
+   "Left posteroventral putamen",
+   "Right posteroventral putamen"
+  ],
+  "External globus pallidus": [
+   "Left external globus pallidus",
+   "Right external globus pallidus"
+  ],
+  "Internal globus pallidus": [
+   "Left internal globus pallidus",
+   "Right internal globus pallidus"
+  ],
+  "Head of hippocampus": [
+   "Left head of hippocampus",
+   "Right head of hippocampus"
+  ],
+  "Body of hippocampus": [
+   "Left body of hippocampus",
+   "Right body of hippocampus"
+  ],
+  "Tail of hippocampus": [
+   "Left tail of hippocampus",
+   "Right tail of hippocampus"
+  ],
+  "Amygdaloid complex": [
+   "Left amygdaloid complex",
+   "Right amygdaloid complex"
+  ],
+  "Anterior amygdaloid area": [
+   "Left anterior amygdaloid area",
+   "Right anterior amygdaloid area"
+  ],
+  "Central nuclear group": [
+   "Left central nuclear group",
+   "Right central nuclear group"
+  ],
+  "Lateral nucleus": [
+   "Left lateral nucleus",
+   "Right lateral nucleus"
+  ],
+  "Basolateral nucleus basal nucleus": [
+   "Left basolateral nucleus basal nucleus",
+   "Right basolateral nucleus basal nucleus"
+  ],
+  "Basomedial nucleus accessory basal nucleus": [
+   "Left basomedial nucleus accessory basal nucleus",
+   "Right basomedial nucleus accessory basal nucleus"
+  ],
+  "Anterior cortical nucleus": [
+   "Left anterior cortical nucleus",
+   "Right anterior cortical nucleus"
+  ],
+  "Posterior cortical nucleus": [
+   "Left posterior cortical nucleus",
+   "Right posterior cortical nucleus"
+  ],
+  "Medial nucleus": [
+   "Left medial nucleus",
+   "Right medial nucleus"
+  ],
+  "Amygdalohippocampal area": [
+   "Left amygdalohippocampal area",
+   "Right amygdalohippocampal area"
+  ],
+  "Thalamus, remaining part": [
+   "Left thalamus, remaining part",
+   "Right thalamus, remaining part"
+  ],
+  "Anterior nuclear complex of thalamus": [
+   "Left anterior nuclear complex of thalamus",
+   "Right anterior nuclear complex of thalamus"
+  ],
+  "Lateral dorsal nucleus of thalamus": [
+   "Left lateral dorsal nucleus of thalamus",
+   "Right lateral dorsal nucleus of thalamus"
+  ],
+  "Mediodorsal nucleus of thalamus": [
+   "Left mediodorsal nucleus of thalamus",
+   "Right mediodorsal nucleus of thalamus"
+  ],
+  "Reuniens nucleus medioventral nucleus of thalamus": [
+   "Left reuniens nucleus medioventral nucleus of thalamus",
+   "Right reuniens nucleus medioventral nucleus of thalamus"
+  ],
+  "Lateral posterior nucleus of thalamus": [
+   "Left lateral posterior nucleus of thalamus",
+   "Right lateral posterior nucleus of thalamus"
+  ],
+  "Pulvinar of thalamus": [
+   "Left pulvinar of thalamus",
+   "Right pulvinar of thalamus"
+  ],
+  "Ventral anterior nucleus of thalamus": [
+   "Left ventral anterior nucleus of thalamus",
+   "Right ventral anterior nucleus of thalamus"
+  ],
+  "Ventral lateral nucleus of thalamus": [
+   "Left ventral lateral nucleus of thalamus",
+   "Right ventral lateral nucleus of thalamus"
+  ],
+  "Ventral posterior lateral nucleus": [
+   "Left ventral posterior lateral nucleus",
+   "Right ventral posterior lateral nucleus"
+  ],
+  "Ventral posterior medial nucleus": [
+   "Left ventral posterior medial nucleus",
+   "Right ventral posterior medial nucleus"
+  ],
+  "Dorsal lateral geniculate nucleus": [
+   "Left dorsal lateral geniculate nucleus",
+   "Right dorsal lateral geniculate nucleus"
+  ],
+  "Medial geniculate nuclei": [
+   "Left medial geniculate nuclei",
+   "Right medial geniculate nuclei"
+  ],
+  "Centromedian nucleus of thalamus": [
+   "Left centromedian nucleus of thalamus",
+   "Right centromedian nucleus of thalamus"
+  ],
+  "Parafascicular nucleus of thalamus": [
+   "Left parafascicular nucleus of thalamus",
+   "Right parafascicular nucleus of thalamus"
+  ],
+  "Midline nuclear complex": [
+   "Left midline nuclear complex",
+   "Right midline nuclear complex"
+  ],
+  "Hypothalamus, remaining part": [
+   "Left hypothalamus, remaining part",
+   "Right hypothalamus, remaining part"
+  ],
+  "Supraoptic region of hypothalamus": [
+   "Left supraoptic region of hypothalamus",
+   "Right supraoptic region of hypothalamus"
+  ],
+  "Preoptic region of hypothalamus": [
+   "Left preoptic region of hypothalamus",
+   "Right preoptic region of hypothalamus"
+  ],
+  "Tuberal region of hypothalamus": [
+   "Left tuberal region of hypothalamus",
+   "Right tuberal region of hypothalamus"
+  ],
+  "Mammillary region of hypothalamus": [
+   "Left mammillary region of hypothalamus",
+   "Right mammillary region of hypothalamus"
+  ],
+  "Anterior horn of lateral ventricle": [
+   "Left anterior horn of lateral ventricle",
+   "Right anterior horn of lateral ventricle"
+  ],
+  "Body of lateral ventricle": [
+   "Left body of lateral ventricle",
+   "Right body of lateral ventricle"
+  ],
+  "Atrium of lateral ventricle": [
+   "Left atrium of lateral ventricle",
+   "Right atrium of lateral ventricle"
+  ],
+  "Posterior horn of lateral ventricle": [
+   "Left posterior horn of lateral ventricle",
+   "Right posterior horn of lateral ventricle"
+  ],
+  "Inferior horn of lateral ventricle": [
+   "Left inferior horn of lateral ventricle",
+   "Right inferior horn of lateral ventricle"
+  ],
+  "Lateral hemisphere of cerebellum": [
+   "Left lateral hemisphere of cerebellum",
+   "Right lateral hemisphere of cerebellum"
+  ],
+  "Paravermis of cerebellum": [
+   "Left paravermis of cerebellum",
+   "Right paravermis of cerebellum"
+  ],
+  "Cerebellar deep nuclei": [
+   "Left cerebellar deep nuclei",
+   "Right cerebellar deep nuclei"
+  ],
+  "Cerebellar white matter": [
+   "Left cerebellar white matter",
+   "Right cerebellar white matter"
+  ],
+  "Substantia nigra": [
+   "Left substantia nigra",
+   "Right substantia nigra"
+  ],
+  "Red nucleus": [
+   "Left red nucleus",
+   "Right red nucleus"
+  ],
+  "Superior colliculus": [
+   "Left superior colliculus",
+   "Right superior colliculus"
+  ],
+  "Inferior colliculus": [
+   "Left inferior colliculus",
+   "Right inferior colliculus"
+  ],
+  "Cerebral peduncle": [
+   "Left cerebral peduncle",
+   "Right cerebral peduncle"
+  ],
+  "Inferior olive": [
+   "Left inferior olive",
+   "Right inferior olive"
+  ],
+  "Subthalamic nucleus": [
+   "Left subthalamic nucleus",
+   "Right subthalamic nucleus"
+  ],
+  "Nucleus accumbens": [
+   "Left nucleus accumbens",
+   "Right nucleus accumbens"
+  ],
+  "Superior cerebellar peduncle": [
+   "Left superior cerebellar peduncle",
+   "Right superior cerebellar peduncle"
+  ],
+  "Middle cerebellar peduncle": [
+   "Left middle cerebellar peduncle",
+   "Right middle cerebellar peduncle"
+  ],
+  "Inferior cerebellar peduncle": [
+   "Left inferior cerebellar peduncle",
+   "Right inferior cerebellar peduncle"
+  ],
+  "Cerebral white matter": [
+   "Left cerebral white matter",
+   "Right cerebral white matter"
+  ],
+  "Fornix": [
+   "Left fornix",
+   "Right fornix"
+  ],
+  "Mammillothalamic tract": [
+   "Left mammillothalamic tract",
+   "Right mammillothalamic tract"
+  ],
+  "Optic tract": [
+   "Left optic tract",
+   "Right optic tract"
+  ],
+  "Optic radiation": [
+   "Left optic radiation",
+   "Right optic radiation"
+  ],
+  "Olfactory tract": [
+   "Left olfactory tract",
+   "Right olfactory tract"
+  ],
+  "Claustrum": [
+   "Left claustrum",
+   "Right claustrum"
+  ],
+  "Basal forebrain": [
+   "Left basal forebrain",
+   "Right basal forebrain"
+  ],
+  "Septal nuclei": [
+   "Left septal nuclei",
+   "Right septal nuclei"
+  ],
+  "Bed nucleus of stria terminalis": [
+   "Left bed nucleus of stria terminalis",
+   "Right bed nucleus of stria terminalis"
+  ],
+  "Habenular nuclei": [
+   "Left habenular nuclei",
+   "Right habenular nuclei"
+  ],
+  "Zona incerta": [
+   "Left zona incerta",
+   "Right zona incerta"
+  ],
+  "Olfactory bulb": [
+   "Left olfactory bulb",
+   "Right olfactory bulb"
+  ],
+  "Anterior olfactory nucleus": [
+   "Left anterior olfactory nucleus",
+   "Right anterior olfactory nucleus"
+  ]
+ },
+ "structures": [
+  {
+   "name": "Brainstem",
+   "fma": "FMA79876",
+   "synonyms": [
+    "Brain stem"
+   ]
+  },
+  {
+   "name": "Midbrain",
+   "part_of": "Brainstem",
+   "fma": "FMA61993"
+  },
+  {
+   "name": "Pons",
+   "part_of": "Brainstem",
+   "fma": "FMA67943"
+  },
+  {
+   "name": "Medulla oblongata",
+   "part_of": "Brainstem",
+   "fma": "FMA62004",
+   "synonyms": [
+    "Medulla"
+   ]
+  },
+  {
+   "name": "Cerebellum",
+   "fma": "FMA67944"
+  },
+  {
+   "name": "Basal ganglia",
+   "synonyms": [
+    "Basal nuclei"
+   ]
+  },
+  {
+   "name": "Ventricular system",
+   "synonyms": [
+    "Cerebral ventricles"
+   ]
+  },
+  {
+   "name": "Left cerebral cortex"
+  },
+  {
+   "name": "Left frontal lobe",
+   "part_of": "Left cerebral cortex",
+   "fma": "FMA72970"
+  },
+  {
+   "name": "Left parietal lobe",
+   "part_of": "Left cerebral cortex",
+   "fma": "FMA72974"
+  },
+  {
+   "name": "Left temporal lobe",
+   "part_of": "Left cerebral cortex",
+   "fma": "FMA72972"
+  },
+  {
+   "name": "Left occipital lobe",
+   "part_of": "Left cerebral cortex",
+   "fma": "FMA72976"
+  },
+  {
+   "name": "Left limbic lobe",
+   "part_of": "Left cerebral cortex",
+   "fma": "FMA72981"
+  },
+  {
+   "name": "Left insula",
+   "part_of": "Left cerebral cortex",
+   "fma": "FMA72978"
+  },
+  {
+   "name": "Left caudate nucleus",
+   "part_of": "Basal ganglia"
+  },
+  {
+   "name": "Left putamen",
+   "part_of": "Basal ganglia"
+  },
+  {
+   "name": "Left globus pallidus",
+   "part_of": "Basal ganglia"
+  },
+  {
+   "name": "Left hippocampus",
+   "fma": "FMA72714"
+  },
+  {
+   "name": "Left amygdala"
+  },
+  {
+   "name": "Left thalamus"
+  },
+  {
+   "name": "Left hypothalamus"
+  },
+  {
+   "name": "Left lateral ventricle",
+   "part_of": "Ventricular system",
+   "fma": "FMA78450"
+  },
+  {
+   "name": "Right cerebral cortex"
+  },
+  {
+   "name": "Right frontal lobe",
+   "part_of": "Right cerebral cortex",
+   "fma": "FMA72969"
+  },
+  {
+   "name": "Right parietal lobe",
+   "part_of": "Right cerebral cortex",
+   "fma": "FMA72973"
+  },
+  {
+   "name": "Right temporal lobe",
+   "part_of": "Right cerebral cortex",
+   "fma": "FMA72971"
+  },
+  {
+   "name": "Right occipital lobe",
+   "part_of": "Right cerebral cortex",
+   "fma": "FMA72975"
+  },
+  {
+   "name": "Right limbic lobe",
+   "part_of": "Right cerebral cortex",
+   "fma": "FMA72980"
+  },
+  {
+   "name": "Right insula",
+   "part_of": "Right cerebral cortex",
+   "fma": "FMA72977"
+  },
+  {
+   "name": "Right caudate nucleus",
+   "part_of": "Basal ganglia"
+  },
+  {
+   "name": "Right putamen",
+   "part_of": "Basal ganglia"
+  },
+  {
+   "name": "Right globus pallidus",
+   "part_of": "Basal ganglia"
+  },
+  {
+   "name": "Right hippocampus",
+   "fma": "FMA72713"
+  },
+  {
+   "name": "Right amygdala"
+  },
+  {
+   "name": "Right thalamus"
+  },
+  {
+   "name": "Right hypothalamus"
+  },
+  {
+   "name": "Right lateral ventricle",
+   "part_of": "Ventricular system",
+   "fma": "FMA78449"
+  },
+  {
+   "name": "Cerebellar vermis",
+   "part_of": "Cerebellum"
+  },
+  {
+   "name": "Basilar part of pons",
+   "part_of": "Pons"
+  },
+  {
+   "name": "Pontine tegmentum",
+   "part_of": "Pons"
+  },
+  {
+   "name": "Midbrain tegmentum",
+   "part_of": "Midbrain"
+  },
+  {
+   "name": "Pretectal region",
+   "part_of": "Midbrain"
+  },
+  {
+   "name": "Pyramidal part of medulla oblongata",
+   "part_of": "Medulla oblongata"
+  },
+  {
+   "name": "Tegmentum of medulla oblongata",
+   "part_of": "Medulla oblongata"
+  },
+  {
+   "name": "Corpus callosum"
+  },
+  {
+   "name": "Anterior commissure"
+  },
+  {
+   "name": "Third ventricle",
+   "part_of": "Ventricular system",
+   "fma": "FMA78454"
+  },
+  {
+   "name": "Cerebral aqueduct",
+   "part_of": "Ventricular system",
+   "fma": "FMA78467",
+   "synonyms": [
+    "Aqueduct of Sylvius"
+   ]
+  },
+  {
+   "name": "Fourth ventricle",
+   "part_of": "Ventricular system",
+   "fma": "FMA78469"
+  },
+  {
+   "name": "Central canal",
+   "part_of": "Ventricular system"
+  },
+  {
+   "name": "Pineal gland",
+   "synonyms": [
+    "Pineal body"
+   ]
+  },
+  {
+   "name": "Left precentral gyrus",
+   "part_of": "Left frontal lobe",
+   "fma": "FMA72662",
+   "synonyms": [
+    "Left primary motor cortex"
+   ]
+  },
+  {
+   "name": "Left superior frontal gyrus",
+   "part_of": "Left frontal lobe",
+   "fma": "FMA72654"
+  },
+  {
+   "name": "Left middle frontal gyrus",
+   "part_of": "Left frontal lobe",
+   "fma": "FMA72656"
+  },
+  {
+   "name": "Left triangular part of inferior frontal gyrus",
+   "part_of": "Left frontal lobe"
+  },
+  {
+   "name": "Left opercular part of inferior frontal gyrus",
+   "part_of": "Left frontal lobe"
+  },
+  {
+   "name": "Left straight gyrus",
+   "part_of": "Left frontal lobe"
+  },
+  {
+   "name": "Left medial orbital gyrus",
+   "part_of": "Left frontal lobe"
+  },
+  {
+   "name": "Left anterior intermediate orbital gyrus",
+   "part_of": "Left frontal lobe"
+  },
+  {
+   "name": "Left posterior intermediate orbital gyrus",
+   "part_of": "Left frontal lobe"
+  },
+  {
+   "name": "Left lateral orbital gyrus",
+   "part_of": "Left frontal lobe"
+  },
+  {
+   "name": "Left paracentral lobule rostral part",
+   "part_of": "Left frontal lobe"
+  },
+  {
+   "name": "Left frontal operculum",
+   "part_of": "Left frontal lobe"
+  },
+  {
+   "name": "Left frontomarginal gyrus",
+   "part_of": "Left frontal lobe"
+  },
+  {
+   "name": "Left frontal pole",
+   "part_of": "Left frontal lobe"
+  },
+  {
+   "name": "Left rostral gyrus",
+   "part_of": "Left frontal lobe"
+  },
+  {
+   "name": "Left postcentral gyrus",
+   "part_of": "Left parietal lobe",
+   "fma": "FMA72666",
+   "synonyms": [
+    "Left primary somatosensory cortex"
+   ]
+  },
+  {
+   "name": "Left superior parietal lobule",
+   "part_of": "Left parietal lobe",
+   "fma": "FMA72672"
+  },
+  {
+   "name": "Left supramarginal gyrus",
+   "part_of": "Left parietal lobe",
+   "fma": "FMA72668"
+  },
+  {
+   "name": "Left angular gyrus",
+   "part_of": "Left parietal lobe",
+   "fma": "FMA72670"
+  },
+  {
+   "name": "Left precuneus",
+   "part_of": "Left parietal lobe"
+  },
+  {
+   "name": "Left paracentral lobule caudal part",
+   "part_of": "Left parietal lobe"
+  },
+  {
+   "name": "Left parietal operculum",
+   "part_of": "Left parietal lobe"
+  },
+  {
+   "name": "Left superior temporal gyrus",
+   "part_of": "Left temporal lobe"
+  },
+  {
+   "name": "Left middle temporal gyrus",
+   "part_of": "Left temporal lobe",
+   "fma": "FMA72686"
+  },
+  {
+   "name": "Left inferior temporal gyrus",
+   "part_of": "Left temporal lobe",
+   "fma": "FMA72688"
+  },
+  {
+   "name": "Left temporal part of fusiform gyrus",
+   "part_of": "Left temporal lobe"
+  },
+  {
+   "name": "Left transverse temporal gyrus",
+   "part_of": "Left temporal lobe",
+   "synonyms": [
+    "Left Heschl gyrus"
+   ]
+  },
+  {
+   "name": "Left planum temporale",
+   "part_of": "Left temporal lobe"
+  },
+  {
+   "name": "Left temporal pole",
+   "part_of": "Left temporal lobe"
+  },
+  {
+   "name": "Left planum polare",
+   "part_of": "Left temporal lobe"
+  },
+  {
+   "name": "Left perirhinal gyrus",
+   "part_of": "Left temporal lobe"
+  },
+  {
+   "name": "Left occipital pole",
+   "part_of": "Left occipital lobe"
+  },
+  {
+   "name": "Left cuneus",
+   "part_of": "Left occipital lobe"
+  },
+  {
+   "name": "Left lingual gyrus",
+   "part_of": "Left occipital lobe"
+  },
+  {
+   "name": "Left occipital part of fusiform gyrus",
+   "part_of": "Left occipital lobe"
+  },
+  {
+   "name": "Left inferior occipital gyrus",
+   "part_of": "Left occipital lobe"
+  },
+  {
+   "name": "Left superior occipital gyrus",
+   "part_of": "Left occipital lobe"
+  },
+  {
+   "name": "Left anterior cingulate gyrus",
+   "part_of": "Left limbic lobe"
+  },
+  {
+   "name": "Left posterior cingulate gyrus",
+   "part_of": "Left limbic lobe"
+  },
+  {
+   "name": "Left isthmus of cingulate gyrus",
+   "part_of": "Left limbic lobe"
+  },
+  {
+   "name": "Left subcallosal gyrus",
+   "part_of": "Left limbic lobe"
+  },
+  {
+   "name": "Left anterior parahippocampal gyrus",
+   "part_of": "Left limbic lobe"
+  },
+  {
+   "name": "Left posterior parahippocampal gyrus",
+   "part_of": "Left limbic lobe"
+  },
+  {
+   "name": "Left gyrus ambiens",
+   "part_of": "Left limbic lobe"
+  },
+  {
+   "name": "Left piriform region",
+   "part_of": "Left limbic lobe"
+  },
+  {
+   "name": "Left paracingulate gyrus",
+   "part_of": "Left limbic lobe"
+  },
+  {
+   "name": "Left lateral olfactory gyrus",
+   "part_of": "Left limbic lobe"
+  },
+  {
+   "name": "Left long insular gyri",
+   "part_of": "Left insula"
+  },
+  {
+   "name": "Left short insular gyri",
+   "part_of": "Left insula"
+  },
+  {
+   "name": "Left limen insula",
+   "part_of": "Left insula"
+  },
+  {
+   "name": "Left frontal agranular insular cortex",
+   "part_of": "Left insula"
+  },
+  {
+   "name": "Left temporal agranular insular cortex",
+   "part_of": "Left insula"
+  },
+  {
+   "name": "Left head of caudate",
+   "part_of": "Left caudate nucleus"
+  },
+  {
+   "name": "Left body of caudate",
+   "part_of": "Left caudate nucleus"
+  },
+  {
+   "name": "Left tail of caudate",
+   "part_of": "Left caudate nucleus"
+  },
+  {
+   "name": "Left putamen, remaining part",
+   "part_of": "Left putamen"
+  },
+  {
+   "name": "Left posteroventral putamen",
+   "part_of": "Left putamen"
+  },
+  {
+   "name": "Left external globus pallidus",
+   "part_of": "Left globus pallidus"
+  },
+  {
+   "name": "Left internal globus pallidus",
+   "part_of": "Left globus pallidus"
+  },
+  {
+   "name": "Left head of hippocampus",
+   "part_of": "Left hippocampus"
+  },
+  {
+   "name": "Left body of hippocampus",
+   "part_of": "Left hippocampus"
+  },
+  {
+   "name": "Left tail of hippocampus",
+   "part_of": "Left hippocampus"
+  },
+  {
+   "name": "Left amygdaloid complex",
+   "part_of": "Left amygdala"
+  },
+  {
+   "name": "Left anterior amygdaloid area",
+   "part_of": "Left amygdala"
+  },
+  {
+   "name": "Left central nuclear group",
+   "part_of": "Left amygdala"
+  },
+  {
+   "name": "Left lateral nucleus",
+   "part_of": "Left amygdala"
+  },
+  {
+   "name": "Left basolateral nucleus basal nucleus",
+   "part_of": "Left amygdala"
+  },
+  {
+   "name": "Left basomedial nucleus accessory basal nucleus",
+   "part_of": "Left amygdala"
+  },
+  {
+   "name": "Left anterior cortical nucleus",
+   "part_of": "Left amygdala"
+  },
+  {
+   "name": "Left posterior cortical nucleus",
+   "part_of": "Left amygdala"
+  },
+  {
+   "name": "Left medial nucleus",
+   "part_of": "Left amygdala"
+  },
+  {
+   "name": "Left amygdalohippocampal area",
+   "part_of": "Left amygdala"
+  },
+  {
+   "name": "Left thalamus, remaining part",
+   "part_of": "Left thalamus"
+  },
+  {
+   "name": "Left anterior nuclear complex of thalamus",
+   "part_of": "Left thalamus"
+  },
+  {
+   "name": "Left lateral dorsal nucleus of thalamus",
+   "part_of": "Left thalamus"
+  },
+  {
+   "name": "Left mediodorsal nucleus of thalamus",
+   "part_of": "Left thalamus"
+  },
+  {
+   "name": "Left reuniens nucleus medioventral nucleus of thalamus",
+   "part_of": "Left thalamus"
+  },
+  {
+   "name": "Left lateral posterior nucleus of thalamus",
+   "part_of": "Left thalamus"
+  },
+  {
+   "name": "Left pulvinar of thalamus",
+   "part_of": "Left thalamus"
+  },
+  {
+   "name": "Left ventral anterior nucleus of thalamus",
+   "part_of": "Left thalamus"
+  },
+  {
+   "name": "Left ventral lateral nucleus of thalamus",
+   "part_of": "Left thalamus"
+  },
+  {
+   "name": "Left ventral posterior lateral nucleus",
+   "part_of": "Left thalamus"
+  },
+  {
+   "name": "Left ventral posterior medial nucleus",
+   "part_of": "Left thalamus"
+  },
+  {
+   "name": "Left dorsal lateral geniculate nucleus",
+   "part_of": "Left thalamus"
+  },
+  {
+   "name": "Left medial geniculate nuclei",
+   "part_of": "Left thalamus"
+  },
+  {
+   "name": "Left centromedian nucleus of thalamus",
+   "part_of": "Left thalamus"
+  },
+  {
+   "name": "Left parafascicular nucleus of thalamus",
+   "part_of": "Left thalamus"
+  },
+  {
+   "name": "Left midline nuclear complex",
+   "part_of": "Left thalamus"
+  },
+  {
+   "name": "Left hypothalamus, remaining part",
+   "part_of": "Left hypothalamus"
+  },
+  {
+   "name": "Left supraoptic region of hypothalamus",
+   "part_of": "Left hypothalamus"
+  },
+  {
+   "name": "Left preoptic region of hypothalamus",
+   "part_of": "Left hypothalamus"
+  },
+  {
+   "name": "Left tuberal region of hypothalamus",
+   "part_of": "Left hypothalamus"
+  },
+  {
+   "name": "Left mammillary region of hypothalamus",
+   "part_of": "Left hypothalamus"
+  },
+  {
+   "name": "Left anterior horn of lateral ventricle",
+   "part_of": "Left lateral ventricle"
+  },
+  {
+   "name": "Left body of lateral ventricle",
+   "part_of": "Left lateral ventricle"
+  },
+  {
+   "name": "Left atrium of lateral ventricle",
+   "part_of": "Left lateral ventricle"
+  },
+  {
+   "name": "Left posterior horn of lateral ventricle",
+   "part_of": "Left lateral ventricle"
+  },
+  {
+   "name": "Left inferior horn of lateral ventricle",
+   "part_of": "Left lateral ventricle"
+  },
+  {
+   "name": "Left lateral hemisphere of cerebellum",
+   "part_of": "Cerebellum"
+  },
+  {
+   "name": "Left paravermis of cerebellum",
+   "part_of": "Cerebellum"
+  },
+  {
+   "name": "Left cerebellar deep nuclei",
+   "part_of": "Cerebellum"
+  },
+  {
+   "name": "Left cerebellar white matter",
+   "part_of": "Cerebellum"
+  },
+  {
+   "name": "Left substantia nigra",
+   "part_of": "Midbrain"
+  },
+  {
+   "name": "Left red nucleus",
+   "part_of": "Midbrain"
+  },
+  {
+   "name": "Left superior colliculus",
+   "part_of": "Midbrain",
+   "fma": "FMA73423"
+  },
+  {
+   "name": "Left inferior colliculus",
+   "part_of": "Midbrain",
+   "fma": "FMA73435"
+  },
+  {
+   "name": "Left cerebral peduncle",
+   "part_of": "Midbrain"
+  },
+  {
+   "name": "Left inferior olive",
+   "part_of": "Medulla oblongata"
+  },
+  {
+   "name": "Left subthalamic nucleus",
+   "part_of": "Basal ganglia"
+  },
+  {
+   "name": "Left nucleus accumbens",
+   "part_of": "Basal ganglia"
+  },
+  {
+   "name": "Left superior cerebellar peduncle"
+  },
+  {
+   "name": "Left middle cerebellar peduncle"
+  },
+  {
+   "name": "Left inferior cerebellar peduncle"
+  },
+  {
+   "name": "Left cerebral white matter"
+  },
+  {
+   "name": "Left fornix"
+  },
+  {
+   "name": "Left mammillothalamic tract"
+  },
+  {
+   "name": "Left optic tract"
+  },
+  {
+   "name": "Left optic radiation"
+  },
+  {
+   "name": "Left olfactory tract"
+  },
+  {
+   "name": "Left claustrum"
+  },
+  {
+   "name": "Left basal forebrain"
+  },
+  {
+   "name": "Left septal nuclei"
+  },
+  {
+   "name": "Left bed nucleus of stria terminalis"
+  },
+  {
+   "name": "Left habenular nuclei"
+  },
+  {
+   "name": "Left zona incerta"
+  },
+  {
+   "name": "Left olfactory bulb"
+  },
+  {
+   "name": "Left anterior olfactory nucleus"
+  },
+  {
+   "name": "Right precentral gyrus",
+   "part_of": "Right frontal lobe",
+   "fma": "FMA72661",
+   "synonyms": [
+    "Right primary motor cortex"
+   ]
+  },
+  {
+   "name": "Right superior frontal gyrus",
+   "part_of": "Right frontal lobe",
+   "fma": "FMA72653"
+  },
+  {
+   "name": "Right middle frontal gyrus",
+   "part_of": "Right frontal lobe",
+   "fma": "FMA72655"
+  },
+  {
+   "name": "Right triangular part of inferior frontal gyrus",
+   "part_of": "Right frontal lobe"
+  },
+  {
+   "name": "Right opercular part of inferior frontal gyrus",
+   "part_of": "Right frontal lobe"
+  },
+  {
+   "name": "Right straight gyrus",
+   "part_of": "Right frontal lobe"
+  },
+  {
+   "name": "Right medial orbital gyrus",
+   "part_of": "Right frontal lobe"
+  },
+  {
+   "name": "Right anterior intermediate orbital gyrus",
+   "part_of": "Right frontal lobe"
+  },
+  {
+   "name": "Right posterior intermediate orbital gyrus",
+   "part_of": "Right frontal lobe"
+  },
+  {
+   "name": "Right lateral orbital gyrus",
+   "part_of": "Right frontal lobe"
+  },
+  {
+   "name": "Right paracentral lobule rostral part",
+   "part_of": "Right frontal lobe"
+  },
+  {
+   "name": "Right frontal operculum",
+   "part_of": "Right frontal lobe"
+  },
+  {
+   "name": "Right frontomarginal gyrus",
+   "part_of": "Right frontal lobe"
+  },
+  {
+   "name": "Right frontal pole",
+   "part_of": "Right frontal lobe"
+  },
+  {
+   "name": "Right rostral gyrus",
+   "part_of": "Right frontal lobe"
+  },
+  {
+   "name": "Right postcentral gyrus",
+   "part_of": "Right parietal lobe",
+   "fma": "FMA72665",
+   "synonyms": [
+    "Right primary somatosensory cortex"
+   ]
+  },
+  {
+   "name": "Right superior parietal lobule",
+   "part_of": "Right parietal lobe",
+   "fma": "FMA72671"
+  },
+  {
+   "name": "Right supramarginal gyrus",
+   "part_of": "Right parietal lobe",
+   "fma": "FMA72667"
+  },
+  {
+   "name": "Right angular gyrus",
+   "part_of": "Right parietal lobe",
+   "fma": "FMA72669"
+  },
+  {
+   "name": "Right precuneus",
+   "part_of": "Right parietal lobe"
+  },
+  {
+   "name": "Right paracentral lobule caudal part",
+   "part_of": "Right parietal lobe"
+  },
+  {
+   "name": "Right parietal operculum",
+   "part_of": "Right parietal lobe"
+  },
+  {
+   "name": "Right superior temporal gyrus",
+   "part_of": "Right temporal lobe"
+  },
+  {
+   "name": "Right middle temporal gyrus",
+   "part_of": "Right temporal lobe",
+   "fma": "FMA72685"
+  },
+  {
+   "name": "Right inferior temporal gyrus",
+   "part_of": "Right temporal lobe",
+   "fma": "FMA72687"
+  },
+  {
+   "name": "Right temporal part of fusiform gyrus",
+   "part_of": "Right temporal lobe"
+  },
+  {
+   "name": "Right transverse temporal gyrus",
+   "part_of": "Right temporal lobe",
+   "synonyms": [
+    "Right Heschl gyrus"
+   ]
+  },
+  {
+   "name": "Right planum temporale",
+   "part_of": "Right temporal lobe"
+  },
+  {
+   "name": "Right temporal pole",
+   "part_of": "Right temporal lobe"
+  },
+  {
+   "name": "Right planum polare",
+   "part_of": "Right temporal lobe"
+  },
+  {
+   "name": "Right perirhinal gyrus",
+   "part_of": "Right temporal lobe"
+  },
+  {
+   "name": "Right occipital pole",
+   "part_of": "Right occipital lobe"
+  },
+  {
+   "name": "Right cuneus",
+   "part_of": "Right occipital lobe"
+  },
+  {
+   "name": "Right lingual gyrus",
+   "part_of": "Right occipital lobe"
+  },
+  {
+   "name": "Right occipital part of fusiform gyrus",
+   "part_of": "Right occipital lobe"
+  },
+  {
+   "name": "Right inferior occipital gyrus",
+   "part_of": "Right occipital lobe"
+  },
+  {
+   "name": "Right superior occipital gyrus",
+   "part_of": "Right occipital lobe"
+  },
+  {
+   "name": "Right anterior cingulate gyrus",
+   "part_of": "Right limbic lobe"
+  },
+  {
+   "name": "Right posterior cingulate gyrus",
+   "part_of": "Right limbic lobe"
+  },
+  {
+   "name": "Right isthmus of cingulate gyrus",
+   "part_of": "Right limbic lobe"
+  },
+  {
+   "name": "Right subcallosal gyrus",
+   "part_of": "Right limbic lobe"
+  },
+  {
+   "name": "Right anterior parahippocampal gyrus",
+   "part_of": "Right limbic lobe"
+  },
+  {
+   "name": "Right posterior parahippocampal gyrus",
+   "part_of": "Right limbic lobe"
+  },
+  {
+   "name": "Right gyrus ambiens",
+   "part_of": "Right limbic lobe"
+  },
+  {
+   "name": "Right piriform region",
+   "part_of": "Right limbic lobe"
+  },
+  {
+   "name": "Right paracingulate gyrus",
+   "part_of": "Right limbic lobe"
+  },
+  {
+   "name": "Right lateral olfactory gyrus",
+   "part_of": "Right limbic lobe"
+  },
+  {
+   "name": "Right long insular gyri",
+   "part_of": "Right insula"
+  },
+  {
+   "name": "Right short insular gyri",
+   "part_of": "Right insula"
+  },
+  {
+   "name": "Right limen insula",
+   "part_of": "Right insula"
+  },
+  {
+   "name": "Right frontal agranular insular cortex",
+   "part_of": "Right insula"
+  },
+  {
+   "name": "Right temporal agranular insular cortex",
+   "part_of": "Right insula"
+  },
+  {
+   "name": "Right head of caudate",
+   "part_of": "Right caudate nucleus"
+  },
+  {
+   "name": "Right body of caudate",
+   "part_of": "Right caudate nucleus"
+  },
+  {
+   "name": "Right tail of caudate",
+   "part_of": "Right caudate nucleus"
+  },
+  {
+   "name": "Right putamen, remaining part",
+   "part_of": "Right putamen"
+  },
+  {
+   "name": "Right posteroventral putamen",
+   "part_of": "Right putamen"
+  },
+  {
+   "name": "Right external globus pallidus",
+   "part_of": "Right globus pallidus"
+  },
+  {
+   "name": "Right internal globus pallidus",
+   "part_of": "Right globus pallidus"
+  },
+  {
+   "name": "Right head of hippocampus",
+   "part_of": "Right hippocampus"
+  },
+  {
+   "name": "Right body of hippocampus",
+   "part_of": "Right hippocampus"
+  },
+  {
+   "name": "Right tail of hippocampus",
+   "part_of": "Right hippocampus"
+  },
+  {
+   "name": "Right amygdaloid complex",
+   "part_of": "Right amygdala"
+  },
+  {
+   "name": "Right anterior amygdaloid area",
+   "part_of": "Right amygdala"
+  },
+  {
+   "name": "Right central nuclear group",
+   "part_of": "Right amygdala"
+  },
+  {
+   "name": "Right lateral nucleus",
+   "part_of": "Right amygdala"
+  },
+  {
+   "name": "Right basolateral nucleus basal nucleus",
+   "part_of": "Right amygdala"
+  },
+  {
+   "name": "Right basomedial nucleus accessory basal nucleus",
+   "part_of": "Right amygdala"
+  },
+  {
+   "name": "Right anterior cortical nucleus",
+   "part_of": "Right amygdala"
+  },
+  {
+   "name": "Right posterior cortical nucleus",
+   "part_of": "Right amygdala"
+  },
+  {
+   "name": "Right medial nucleus",
+   "part_of": "Right amygdala"
+  },
+  {
+   "name": "Right amygdalohippocampal area",
+   "part_of": "Right amygdala"
+  },
+  {
+   "name": "Right thalamus, remaining part",
+   "part_of": "Right thalamus"
+  },
+  {
+   "name": "Right anterior nuclear complex of thalamus",
+   "part_of": "Right thalamus"
+  },
+  {
+   "name": "Right lateral dorsal nucleus of thalamus",
+   "part_of": "Right thalamus"
+  },
+  {
+   "name": "Right mediodorsal nucleus of thalamus",
+   "part_of": "Right thalamus"
+  },
+  {
+   "name": "Right reuniens nucleus medioventral nucleus of thalamus",
+   "part_of": "Right thalamus"
+  },
+  {
+   "name": "Right lateral posterior nucleus of thalamus",
+   "part_of": "Right thalamus"
+  },
+  {
+   "name": "Right pulvinar of thalamus",
+   "part_of": "Right thalamus"
+  },
+  {
+   "name": "Right ventral anterior nucleus of thalamus",
+   "part_of": "Right thalamus"
+  },
+  {
+   "name": "Right ventral lateral nucleus of thalamus",
+   "part_of": "Right thalamus"
+  },
+  {
+   "name": "Right ventral posterior lateral nucleus",
+   "part_of": "Right thalamus"
+  },
+  {
+   "name": "Right ventral posterior medial nucleus",
+   "part_of": "Right thalamus"
+  },
+  {
+   "name": "Right dorsal lateral geniculate nucleus",
+   "part_of": "Right thalamus"
+  },
+  {
+   "name": "Right medial geniculate nuclei",
+   "part_of": "Right thalamus"
+  },
+  {
+   "name": "Right centromedian nucleus of thalamus",
+   "part_of": "Right thalamus"
+  },
+  {
+   "name": "Right parafascicular nucleus of thalamus",
+   "part_of": "Right thalamus"
+  },
+  {
+   "name": "Right midline nuclear complex",
+   "part_of": "Right thalamus"
+  },
+  {
+   "name": "Right hypothalamus, remaining part",
+   "part_of": "Right hypothalamus"
+  },
+  {
+   "name": "Right supraoptic region of hypothalamus",
+   "part_of": "Right hypothalamus"
+  },
+  {
+   "name": "Right preoptic region of hypothalamus",
+   "part_of": "Right hypothalamus"
+  },
+  {
+   "name": "Right tuberal region of hypothalamus",
+   "part_of": "Right hypothalamus"
+  },
+  {
+   "name": "Right mammillary region of hypothalamus",
+   "part_of": "Right hypothalamus"
+  },
+  {
+   "name": "Right anterior horn of lateral ventricle",
+   "part_of": "Right lateral ventricle"
+  },
+  {
+   "name": "Right body of lateral ventricle",
+   "part_of": "Right lateral ventricle"
+  },
+  {
+   "name": "Right atrium of lateral ventricle",
+   "part_of": "Right lateral ventricle"
+  },
+  {
+   "name": "Right posterior horn of lateral ventricle",
+   "part_of": "Right lateral ventricle"
+  },
+  {
+   "name": "Right inferior horn of lateral ventricle",
+   "part_of": "Right lateral ventricle"
+  },
+  {
+   "name": "Right lateral hemisphere of cerebellum",
+   "part_of": "Cerebellum"
+  },
+  {
+   "name": "Right paravermis of cerebellum",
+   "part_of": "Cerebellum"
+  },
+  {
+   "name": "Right cerebellar deep nuclei",
+   "part_of": "Cerebellum"
+  },
+  {
+   "name": "Right cerebellar white matter",
+   "part_of": "Cerebellum"
+  },
+  {
+   "name": "Right substantia nigra",
+   "part_of": "Midbrain"
+  },
+  {
+   "name": "Right red nucleus",
+   "part_of": "Midbrain"
+  },
+  {
+   "name": "Right superior colliculus",
+   "part_of": "Midbrain",
+   "fma": "FMA73422"
+  },
+  {
+   "name": "Right inferior colliculus",
+   "part_of": "Midbrain",
+   "fma": "FMA73434"
+  },
+  {
+   "name": "Right cerebral peduncle",
+   "part_of": "Midbrain"
+  },
+  {
+   "name": "Right inferior olive",
+   "part_of": "Medulla oblongata"
+  },
+  {
+   "name": "Right subthalamic nucleus",
+   "part_of": "Basal ganglia"
+  },
+  {
+   "name": "Right nucleus accumbens",
+   "part_of": "Basal ganglia"
+  },
+  {
+   "name": "Right superior cerebellar peduncle"
+  },
+  {
+   "name": "Right middle cerebellar peduncle"
+  },
+  {
+   "name": "Right inferior cerebellar peduncle"
+  },
+  {
+   "name": "Right cerebral white matter"
+  },
+  {
+   "name": "Right fornix"
+  },
+  {
+   "name": "Right mammillothalamic tract"
+  },
+  {
+   "name": "Right optic tract"
+  },
+  {
+   "name": "Right optic radiation"
+  },
+  {
+   "name": "Right olfactory tract"
+  },
+  {
+   "name": "Right claustrum"
+  },
+  {
+   "name": "Right basal forebrain"
+  },
+  {
+   "name": "Right septal nuclei"
+  },
+  {
+   "name": "Right bed nucleus of stria terminalis"
+  },
+  {
+   "name": "Right habenular nuclei"
+  },
+  {
+   "name": "Right zona incerta"
+  },
+  {
+   "name": "Right olfactory bulb"
+  },
+  {
+   "name": "Right anterior olfactory nucleus"
+  },
+  {
+   "name": "Left half of cerebellar vermis",
+   "part_of": "Cerebellar vermis"
+  },
+  {
+   "name": "Right half of cerebellar vermis",
+   "part_of": "Cerebellar vermis"
+  },
+  {
+   "name": "Left half of basilar part of pons",
+   "part_of": "Basilar part of pons"
+  },
+  {
+   "name": "Right half of basilar part of pons",
+   "part_of": "Basilar part of pons"
+  },
+  {
+   "name": "Left half of pontine tegmentum",
+   "part_of": "Pontine tegmentum"
+  },
+  {
+   "name": "Right half of pontine tegmentum",
+   "part_of": "Pontine tegmentum"
+  },
+  {
+   "name": "Left half of midbrain tegmentum",
+   "part_of": "Midbrain tegmentum"
+  },
+  {
+   "name": "Right half of midbrain tegmentum",
+   "part_of": "Midbrain tegmentum"
+  },
+  {
+   "name": "Left half of pretectal region",
+   "part_of": "Pretectal region"
+  },
+  {
+   "name": "Right half of pretectal region",
+   "part_of": "Pretectal region"
+  },
+  {
+   "name": "Left half of pyramidal part of medulla oblongata",
+   "part_of": "Pyramidal part of medulla oblongata"
+  },
+  {
+   "name": "Right half of pyramidal part of medulla oblongata",
+   "part_of": "Pyramidal part of medulla oblongata"
+  },
+  {
+   "name": "Left half of tegmentum of medulla oblongata",
+   "part_of": "Tegmentum of medulla oblongata"
+  },
+  {
+   "name": "Right half of tegmentum of medulla oblongata",
+   "part_of": "Tegmentum of medulla oblongata"
+  },
+  {
+   "name": "Left half of corpus callosum",
+   "part_of": "Corpus callosum"
+  },
+  {
+   "name": "Right half of corpus callosum",
+   "part_of": "Corpus callosum"
+  },
+  {
+   "name": "Left half of anterior commissure",
+   "part_of": "Anterior commissure"
+  },
+  {
+   "name": "Right half of anterior commissure",
+   "part_of": "Anterior commissure"
+  },
+  {
+   "name": "Left half of third ventricle",
+   "part_of": "Third ventricle"
+  },
+  {
+   "name": "Right half of third ventricle",
+   "part_of": "Third ventricle"
+  },
+  {
+   "name": "Left half of cerebral aqueduct",
+   "part_of": "Cerebral aqueduct"
+  },
+  {
+   "name": "Right half of cerebral aqueduct",
+   "part_of": "Cerebral aqueduct"
+  },
+  {
+   "name": "Left half of fourth ventricle",
+   "part_of": "Fourth ventricle"
+  },
+  {
+   "name": "Right half of fourth ventricle",
+   "part_of": "Fourth ventricle"
+  },
+  {
+   "name": "Left half of central canal",
+   "part_of": "Central canal"
+  },
+  {
+   "name": "Right half of central canal",
+   "part_of": "Central canal"
+  },
+  {
+   "name": "Left half of pineal gland",
+   "part_of": "Pineal gland"
+  },
+  {
+   "name": "Right half of pineal gland",
+   "part_of": "Pineal gland"
+  },
+  {
+   "name": "Optic chiasm",
+   "synonyms": [
+    "Optic chiasma"
+   ]
+  }
+ ]
+}

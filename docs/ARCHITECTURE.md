@@ -106,6 +106,8 @@ Safety: paths stay inside the project; IDs and colours are checked against fixed
 
 Organs are solid shapes described by distance functions (`sdf.mjs`) and turned into surfaces, so that a section shows walls and cavities.
 
+Real models are surfaces, some inside others. `section.mjs` cuts them with the plane, works out what is solid from the nesting, and draws the cut faces. A picture that is the same as the one before is not drawn again.
+
 ### Remotion (`motion_graphic`)
 
 `MedicalScene.tsx` lays out title, text, labels and sources, and shrinks text a little to fit; if it still does not fit, the render stops with an error. `Graphic.tsx` draws the types listed in `GRAPHIC_TYPES`. The project is bundled once for all scenes.
@@ -131,7 +133,9 @@ FFmpeg with a frame drawn by `overlay.py`. Pictures are fitted, not cropped, and
 
 ## 10. Extending
 
-**A built-in organ.** Add a builder to `presets.mjs` and to `PRESETS`: solids with a name and colour, and `landmarks` for places that are not a part of their own. Add the name to `ORGAN_PRESETS` in `storyboard_checks.py` and to `anatomy_preset` in the schema. List its structures in `references/mode_3d_anatomy.md`: a live test draws a label to every name in that list. Check all six views and a section against an anatomy atlas, and have a clinician look at them.
+**A real model.** `assets/anatomy/<name>/` holds `model.glb` (millimetres, one mesh for each structure) and `model.json` (source, licence, changes, names, landmarks, usual section, review). Both are written by `tools/build_anatomy_library.py` from the original downloads, so every correction is on record and can be repeated: add a function for the organ and run `python3 tools/build_anatomy_library.py --sources <folder> --only <name>`. It needs numpy, scipy and fast-simplification; the skill itself does not. Only public domain, CC0 and CC BY sources are accepted. Compare names with an atlas, because sources contain errors. A review belongs to one exact file (SHA-256) and lapses when it changes.
+
+**A schematic organ.** Add a builder to `presets.mjs` and to `PRESETS`: solids with a name and colour, and `landmarks` for places that are not a part of their own. Add the name to `ORGAN_PRESETS` in `storyboard_checks.py` and to `anatomy_preset` in the schema. List its structures in `references/mode_3d_anatomy.md`: a live test draws a label to every name in that list. Check all six views and a section against an anatomy atlas, and have a clinician look at them.
 
 **A chart type.** Add it to `GRAPHIC_TYPES` and `check_graphic()` in `storyboard_checks.py`, draw it in `Graphic.tsx`, describe it in `references/mode_motion_graphic.md`, and add an example to `GRAPHICS` in `evals/audit_regression_test.py`.
 
