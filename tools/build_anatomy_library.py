@@ -321,11 +321,11 @@ class Model:
         p = self.points(name)
         return ((p.min(axis=0) + p.max(axis=0)) / 2).round(2).tolist()
 
-    def between(self, a: str, b: str, toward: tuple[float, float, float]) -> list[float]:
+    def between(self, a: str, b: str, toward: tuple[float, float, float], gap: float = 1.5) -> list[float]:
         """A point on the border of two structures, as far as possible in one direction."""
         pa = self.points(a)
         d, _ = cKDTree(self.points(b)).query(pa)
-        near = pa[d < max(1.5, np.sort(d)[40])]
+        near = pa[d < max(gap, np.sort(d)[40])]
         score = near @ np.array(toward)
         return [*near[score.argmax()].round(2).tolist(), 0.12]  # the last number: how deep in a groove it may lie and still count as visible
 
@@ -557,7 +557,7 @@ def lungs(src: Path, codes: dict[str, str]) -> None:
         m.add(name, colour, *ves[key], group=g)
     m.landmarks["Horizontal fissure"] = m.between(lobe["R", "u"], lobe["R", "m"], (0, 0, 1))
     m.landmarks["Oblique fissure of right lung"] = m.between(lobe["R", "m"], lobe["R", "l"], (-1, 0, 0.7))
-    m.landmarks["Oblique fissure of left lung"] = m.between(lobe["L", "u"], lobe["L", "l"], (0, -1, 1))
+    m.landmarks["Oblique fissure of left lung"] = m.between(lobe["L", "u"], lobe["L", "l"], (-0.5, -0.3, 1), 5)
     for side in ("Right", "Left"):
         p = m.points(f"{side} lung")
         m.landmarks[f"Apex of {side.lower()} lung"] = p[p[:, 1].argmax()].round(2).tolist()
@@ -632,12 +632,12 @@ def liver(src: Path, codes: dict[str, str]) -> None:
         elif low == "parenchyma of pancreas":
             m.add("Parenchyma of pancreas", PANC, v, f, group=gut)
         elif low == "pancreatic duct tree":
-            # The source lets the end of the duct pierce the far wall of the duodenum: it ends inside the duodenum here.
+            # The source lets the end of the duct pierce the far wall of the duodenum: here it ends as it enters the medial wall.
             end = v[v[:, 0].argmin()]
             wall = m.points("Duodenum")
             wall = wall[(abs(wall[:, 1] - end[1]) < 12) & (wall[:, 0] < end[0] + 30)]
             swap = [1, 0, 2]
-            v, f = keep_above(v[:, swap], f, float(wall[:, 0].mean()))
+            v, f = keep_above(v[:, swap], f, float(wall[:, 0].max()) - 1)
             v = v[:, swap]
             m.add("Pancreatic duct", "#c9d8a0", v, f, "Main pancreatic duct", group=gut)
         elif low in ("pancreas", "pancreatic duct"):
@@ -654,7 +654,7 @@ def liver(src: Path, codes: dict[str, str]) -> None:
         "common hepatic duct above, common bile duct below.",
         "The source has two parts called segment VIII and a segment VII that is a copy of segment VI. The part called VIII that lies "
         "behind the other one is named segment VII here, and the copy is left out.",
-        "The end of the pancreatic duct that pierced the far wall of the duodenum is cut off.",
+        "The pancreatic duct pierced the far wall of the duodenum in the source; it ends at the medial wall here.",
         "Segments grouped into right and left lobe; segment IV and the caudate lobe stand on their own.", "Surface simplified.",
     ]
     m.missing = ["Cystic artery", "Falciform and other ligaments", "Major duodenal papilla", "Stomach", "Inferior vena cava"]
@@ -819,6 +819,22 @@ def brain(src: Path, codes: dict[str, str]) -> None:
 ORGANS = {"heart": heart, "kidney": kidney, "liver": liver, "lungs": lungs, "brain": brain}
 
 
+def write_credits() -> None:
+    """assets/anatomy/README.md: sources, licences and changes of every model, for people."""
+    out = ["# Anatomical models: sources, licences and changes\n",
+           "Written by `tools/build_anatomy_library.py`. All models are adapted from open sources under "
+           "[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The credit line is drawn on every scene that uses a model; "
+           "keep it if you share the pictures. Each model shows one body, not the range of normal variation. "
+           "For education only, not for diagnosis or planning.\n"]
+    for f in sorted(OUT.glob("*/model.json")):
+        d = json.loads(f.read_text(encoding="utf-8"))
+        s = d["source"]
+        out += [f"## {d['title']} (`{d['id']}`)\n", f"- Source: [{s['title']}]({s['url']}), {s['version']}", f"- Body: {s['origin']}",
+                f"- Credit: {d['credit']}", f"- Citation: {d['citation']}", "- Not in the model: " + ", ".join(d["not_in_model"]),
+                "- Changes:", *("  - " + c for c in d["changes"]), ""]
+    (OUT / "README.md").write_text("\n".join(out), encoding="utf-8")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--sources", required=True, type=Path)
@@ -832,6 +848,7 @@ def main() -> None:
             codes.setdefault(c[2].strip().lower(), c[0])
     for name in [x for x in args.only.split(",") if x] or ORGANS:
         ORGANS[name](args.sources, codes)
+    write_credits()
 
 
 if __name__ == "__main__":

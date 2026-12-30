@@ -1,4 +1,4 @@
-# User Guide: `med-edu-video-studio` (`v0.2.0`)
+# User Guide: `med-edu-video-studio` (`v0.3.0`)
 
 For clinicians and teachers who want accurate teaching clips, in Claude or Google Antigravity. In the commands, `<skill>` is the skill folder and `<P>` is your project folder.
 
@@ -142,7 +142,7 @@ The length follows the recording. You are offered three ways to show it, then a 
 **Surgical anatomy, vertical.**
 > A 40 second vertical clip on the hepatocystic triangle for surgical trainees, narrated with the free voice, with soft music.
 
-The built-in biliary model is a schematic of the usual arrangement. For variant anatomy or an operative view, give a real model, images or video.
+The real liver model shows the ducts, gallbladder and portal structures of one person, without the cystic artery; the schematic biliary model shows that artery in its usual place. For variant anatomy or an operative view, give a real model, images or video.
 
 **Silent radiology clip.**
 > A silent 60 second clip comparing UIP and NSIP from my two CT images. Point to the honeycombing. Burn in the subtitles.
@@ -189,6 +189,13 @@ python3 deliver_qa.py <P>
 | `--clean <P> --dry-run` | shows which working files could be deleted |
 | `--brands`, `--glossaries`, `--presets` | lists what is built in |
 | `--test` | runs the automatic tests |
+
+| `anatomy_library.py` | Does |
+| :--- | :--- |
+| (nothing) | lists the real models and whether they are reviewed |
+| `--show <model>` | names, source, licence, changes, and what is missing from the model |
+| `--find "<structure>"` | finds a structure in every model |
+| `--sign-off <model> --reviewer "Name, role"` | records a clinician's review; `--withdraw <model>` removes it |
 
 Add `--json`, `--dry-run` or `--offline` where they apply. The scene fields are in [`references/`](../references/).
 

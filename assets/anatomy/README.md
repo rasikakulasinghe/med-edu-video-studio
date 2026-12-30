@@ -1,6 +1,6 @@
 # Anatomical models: sources, licences and changes
 
-All models are adapted from open sources under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The credit line is drawn on every scene that uses a model; keep it if you share the pictures. Each model shows one body, not the range of normal variation. For education only, not for diagnosis or planning.
+Written by `tools/build_anatomy_library.py`. All models are adapted from open sources under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The credit line is drawn on every scene that uses a model; keep it if you share the pictures. Each model shows one body, not the range of normal variation. For education only, not for diagnosis or planning.
 
 ## Brain (`brain`)
 
@@ -57,7 +57,7 @@ All models are adapted from open sources under [CC BY 4.0](https://creativecommo
   - Liver, bile ducts, vessels, duodenum and pancreas of the same body joined into one model.
   - The source names the whole tube from the hepatic ducts to the duodenum "common hepatic duct". It is divided where the cystic duct joins: common hepatic duct above, common bile duct below.
   - The source has two parts called segment VIII and a segment VII that is a copy of segment VI. The part called VIII that lies behind the other one is named segment VII here, and the copy is left out.
-  - The end of the pancreatic duct that pierced the far wall of the duodenum is cut off.
+  - The pancreatic duct pierced the far wall of the duodenum in the source; it ends at the medial wall here.
   - Segments grouped into right and left lobe; segment IV and the caudate lobe stand on their own.
   - Surface simplified.
 

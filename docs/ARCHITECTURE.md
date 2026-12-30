@@ -1,4 +1,4 @@
-# Architecture Guide: `med-edu-video-studio` (`v0.2.0`)
+# Architecture Guide: `med-edu-video-studio` (`v0.3.0`)
 
 For developers who maintain or extend the skill.
 
@@ -31,12 +31,15 @@ SKILL.md                    what the agent reads first; host question limits, ga
 references/                 one file per stage or kind of visual, read when needed
 scripts/common.py           files, paths, fingerprints, approval, fonts, contrast
 scripts/storyboard_checks.py  every storyboard rule (errors and warnings)
+scripts/anatomy_library.py  names, sources and clinical review of the real models
 scripts/overlay.py          frame, labels, pointers, sources and scale bar drawn over a picture
 scripts/project_init.py … deliver_qa.py   one command per step
 scripts/skill_ops.py        doctor, install, update, status, resume, clean, qa, test
 engine/remotion-template/   motion graphics: MedicalScene.tsx (layout), Graphic.tsx (charts)
-engine/threejs-anatomy/     sdf.mjs (solid shapes), presets.mjs (organs), viewer.mjs (camera, section, labels), render_3d.mjs (browser and FFmpeg)
+engine/threejs-anatomy/     sdf.mjs (solid shapes), presets.mjs (organs), section.mjs (cut faces of real models), viewer.mjs (camera, labels), render_3d.mjs (browser and FFmpeg)
 engine/blender-anatomy/     render_anatomy.py
+assets/anatomy/             real models with source, licence, changes, names and review
+tools/build_anatomy_library.py  makes the real models from the original downloads
 assets/fonts/               Noto Sans with Sinhala, Tamil, symbols (SIL OFL)
 templates/                  project_schema.json, brands, glossaries, storyboard_viewer.html
 evals/                      tests and trigger prompts
@@ -157,9 +160,9 @@ python3 scripts/skill_ops.py --test --live-engines    # also needs Remotion, Thr
 ```
 
 - `evals/workflow_smoke_test.py`: whole projects from start to QA.
-- `evals/audit_regression_test.py`: one check for each problem found in the audit; `--live` draws every organ label and chart; `--only <text>` runs some.
+- `evals/audit_regression_test.py`: one check for each problem found in the audit; `--live` draws every label of every organ and real model, and every chart; `--only <text>` runs some.
 - `evals/trigger_evals.json`: prompts that should and should not start the skill.
 
-Not tested automatically: paid services, real anatomical models, graphics cards, Windows and macOS, CapCut, and the medicine.
+Not tested automatically: paid services, graphics cards, Windows and macOS, CapCut, and the medicine.
 
 Before a release: run both suites with live engines, set the same version in `VERSION`, `SKILL.md`, `CHANGELOG.md`, `README.md`, `docs/` and the engine `package.json` files, commit no `node_modules`, projects or keys, then tag it.

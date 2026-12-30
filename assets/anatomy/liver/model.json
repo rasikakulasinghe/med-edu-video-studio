@@ -15,13 +15,13 @@
  },
  "credit": "3D model: BodyParts3D, © The Database Center for Life Science, CC BY 4.0, adapted",
  "citation": "Mitsuhashi N, et al. BodyParts3D: 3D structure database for anatomical concepts. Nucleic Acids Res 2009;37:D782-5.",
- "sha256": "11b9ec96b28b52d1b4ee537e3c2753dfe2f2253bba40a4359fcf94c7f5aef8de",
+ "sha256": "4ead3545cf21c1ab725ff64ec0ff37eaff7ced15f101e806fe7dc4d1c4656cc6",
  "changes": [
   "Structures renamed to standard anatomical names and coloured by tissue; the source colours are not used.",
   "Liver, bile ducts, vessels, duodenum and pancreas of the same body joined into one model.",
   "The source names the whole tube from the hepatic ducts to the duodenum \"common hepatic duct\". It is divided where the cystic duct joins: common hepatic duct above, common bile duct below.",
   "The source has two parts called segment VIII and a segment VII that is a copy of segment VI. The part called VIII that lies behind the other one is named segment VII here, and the copy is left out.",
-  "The end of the pancreatic duct that pierced the far wall of the duodenum is cut off.",
+  "The pancreatic duct pierced the far wall of the duodenum in the source; it ends at the medial wall here.",
   "Segments grouped into right and left lobe; segment IV and the caudate lobe stand on their own.",
   "Surface simplified."
  ],

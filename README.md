@@ -1,4 +1,4 @@
-# `med-edu-video-studio`: Medical Education Video Studio (`v0.2.0`)
+# `med-edu-video-studio`: Medical Education Video Studio (`v0.3.0`)
 
 A skill for **Claude** and **Google Antigravity** that makes anatomically and physiologically accurate teaching clips for doctors and students, from a topic, script, voice recording, scan, slide or 3D model. Clips are MP4 (`16:9`, `9:16` or `1:1`, `720p`, `1080p` or `4K`) that join cleanly in CapCut or any editor.
 

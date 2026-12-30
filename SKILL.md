@@ -7,7 +7,7 @@ description: >-
   reel or explainer: 3D anatomy, animated charts and pathways, labelled images, or clinical footage,
   silent or narrated, with subtitles. Shows ideas and a storyboard for approval before rendering.
 metadata:
-  version: "0.2.0"
+  version: "0.3.0"
 ---
 
 # Medical Education Video Studio
