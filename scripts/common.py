@@ -135,6 +135,19 @@ def load_project(project_dir: Path) -> dict[str, Any]:
     return data
 
 
+def load_storyboard(project_dir: Path) -> dict[str, Any]:
+    """storyboard.json as {"scenes": [...]}; a clear message when it is missing or has another shape."""
+    path = project_dir / "storyboard.json"
+    if not path.exists():
+        raise FileNotFoundError(f"storyboard.json not found in {project_dir}")
+    data = load_json(path)
+    if not isinstance(data, dict) or not isinstance(data.get("scenes"), list):
+        raise ValueError('storyboard.json must be an object with a list of scenes: { "scenes": [ ... ] }.')
+    if not all(isinstance(s, dict) for s in data["scenes"]):
+        raise ValueError("every entry of scenes in storyboard.json must be an object { ... }.")
+    return data
+
+
 def save_project(project_dir: Path, project: dict[str, Any]) -> None:
     project["updated_at"] = utc_now()
     save_json(project_dir / "project.json", project)
@@ -222,11 +235,11 @@ def unique_dest_path(dest_dir: Path, filename: str, src_path: Path | None = None
 # Scene fields that never change the picture (timing cursors, narration, and values written by the tools).
 STATUS_FIELDS = frozenset({
     "start_sec", "preview_image", "content_hash", "rendered_hash", "render_status", "chunk_path", "preview_hash",
-    "render_engine", "fallback_used", "accept_fallback", "voice_sec",
+    "render_engine", "fallback_used", "accept_fallback", "voice_sec", "preview_note", "unpointed_labels",
 })
 SPOKEN_FIELDS = frozenset({"narration", "subtitle_text"})
 # Bump when the renderers change what an unchanged storyboard looks like, so old chunks are re-rendered.
-RENDER_REVISION = 4
+RENDER_REVISION = 5
 
 
 @functools.lru_cache(maxsize=512)
@@ -348,6 +361,14 @@ def scene_content_hash(
     return _hash_payload(payload, 16)
 
 
+def scene_preview_hash(scene: dict[str, Any], project: dict[str, Any], project_dir: Path | None = None) -> str:
+    """Hash of what a preview shows. The length of a scene is not in it, so fitting it to a voice keeps the preview."""
+    payload = _scene_payload(scene, project, project_dir, STATUS_FIELDS | SPOKEN_FIELDS | {"duration_sec"})
+    payload["video"].pop("fps", None)
+    payload["revision"] = RENDER_REVISION
+    return _hash_payload(payload, 16)
+
+
 def scene_approval_hash(scene: dict[str, Any], project: dict[str, Any], project_dir: Path | None = None) -> str:
     """Hash of what the person approved: picture, words and sources, but not the length of the scene."""
     payload = _scene_payload(scene, project, project_dir, STATUS_FIELDS | {"duration_sec"})
@@ -364,6 +385,30 @@ def approve_storyboard(project: dict[str, Any], scenes: list[dict[str, Any]], pr
     gates["approved_scenes"] = [
         {"scene_id": s.get("scene_id"), "hash": scene_approval_hash(s, project, project_dir)} for s in scenes
     ]
+
+
+# Every setting the user can choose: name for --asked, what to call it, how to read its value.
+SETTINGS: tuple[tuple[str, str, Any], ...] = (
+    ("visuals", "kind of visuals", lambda p: p["video"]["mode"].replace("_", " ")),
+    ("length", "length", lambda p: f"{p['video']['target_duration_sec']:g} s"),
+    ("shape", "shape", lambda p: p["video"]["aspect_ratio"]),
+    ("quality", "size and frame rate", lambda p: f"{p['video']['resolution']}, {p['video']['fps']} fps"),
+    ("sound", "sound", lambda p: p["audio"]["sound_mode"].replace("_", " ")),
+    ("voice", "voice", lambda p: p["audio"]["tts_provider"] if p["audio"]["sound_mode"] in VOICE_MODES and p["audio"]["tts_provider"] != "user_upload" else None),
+    ("music", "music and effects", lambda p: f"{p['audio']['background_music']} / {p['audio']['event_sfx']}" if "music" in p["audio"]["sound_mode"] else None),
+    ("subtitles", "subtitles", lambda p: p["subtitles"]["mode"].replace("_", " ")),
+    ("theme", "colours", lambda p: p["brand_kit"]),
+    ("level", "level", lambda p: p["intake"]["target_level"]),
+)
+
+
+def settings_not_asked(project: dict[str, Any]) -> list[str]:
+    """'label: value' of every setting that the user neither chose nor left to the skill."""
+    who = project.get("decisions")
+    if not isinstance(who, dict):  # made by an older version
+        return []
+    rows = [(label, read(project)) for key, label, read in SETTINGS if who.get(key) == "default"]
+    return [f"{label}: {value}" for label, value in rows if value]
 
 
 def approval_problem(project: dict[str, Any], scenes: list[dict[str, Any]], project_dir: Path) -> str | None:
@@ -629,6 +674,23 @@ def find_browser_binary() -> str | None:
     for path in extra:
         if path and os.path.isfile(path):
             return path
+    return None
+
+
+def find_headless_shell() -> str | None:
+    """A headless Chrome that Playwright (or the cloud machine) already installed; Remotion can use it instead of downloading its own."""
+    home = Path.home()
+    roots = [os.environ.get("PLAYWRIGHT_BROWSERS_PATH"), home / ".cache/ms-playwright", home / "Library/Caches/ms-playwright", "/opt/pw-browsers"]
+    if os.environ.get("LOCALAPPDATA"):
+        roots.append(Path(os.environ["LOCALAPPDATA"]) / "ms-playwright")
+    for root in roots:
+        if not root or not Path(root).is_dir():
+            continue
+        for folder in sorted(Path(root).glob("chromium_headless_shell-*"), reverse=True):
+            for name in ("chrome-headless-shell", "headless_shell", "chrome-headless-shell.exe", "headless_shell.exe"):
+                found = next((p for p in folder.glob(f"*/{name}") if p.is_file()), None)
+                if found:
+                    return str(found)
     return None
 
 

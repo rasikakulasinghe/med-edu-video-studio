@@ -135,7 +135,7 @@ function setUpCutaway(cutaway) {
   S.cut = { start, end, axis, all: !targets.length };
   const chain = (n) => { const out = []; for (let o = n; o && o !== root; o = o.parent) out.push(norm(o.name)); return out; };
   let hit = 0;
-  const solids = [];
+  const solids = [], reach = new THREE.Box3();
   const unseen = new Set(targets);
   for (const m of meshesOf(root)) {
     const names = chain(m), found = targets.filter((t) => names.some((n) => n.includes(t)));
@@ -147,11 +147,16 @@ function setUpCutaway(cutaway) {
     }
     if (targets.length && !found.length) continue;
     hit++;
+    reach.union(new THREE.Box3().setFromObject(m));
     if (S.cfg.meshUrl) { solids.push(m); continue; }
     m.material = Array.isArray(m.material) ? m.material.map(clipMaterial) : clipMaterial(m.material);
   }
   if (unseen.size) throw new Error(`cutaway.target_meshes not found in the model: ${[...unseen].join(", ")}. The model has: ${structureNames().join(", ")}.`);
   if (!hit) throw new Error("The cutaway does not touch any part of the model.");
+  const [front, back] = sign > 0 ? [reach.max[axis], reach.min[axis]] : [-reach.min[axis], -reach.max[axis]];
+  if (end >= front || end <= back) {
+    throw new Error(`cutaway at ${axis} = ${(sign * end).toFixed(2)} would cut away ${end >= front ? "nothing" : "everything"}: use an end between ${reach.min[axis].toFixed(2)} and ${reach.max[axis].toFixed(2)}, or leave it out.`);
+  }
   if (!solids.length) return;
   // Parts of a real model lie inside each other, so their cut faces are drawn in the plane itself.
   const all = meshesOf(root), first = (m) => [m.material].flat()[0];
@@ -313,17 +318,17 @@ function setUpLabels() {
       if (!found) throw new Error(`Label "${b.text}": the model has no structure called "${b.anchor}". It has: ${structureNames().join(", ")}.`);
     } else found = resolve(b.text) || resolve(String(b.text).replace(/\(.*?\)/g, "")) || resolve(String(b.text).split(":")[0]);
     if (!found) continue;
-    S.labels.push({ box: { ...b }, ...(found.meshes ? anchorOnMesh(found.meshes) : { mesh: S.model, local: S.model.worldToLocal(found.point), depth: found.depth }) });
+    S.labels.push({ from: b, box: { ...b }, ...(found.meshes ? anchorOnMesh(found.meshes) : { mesh: S.model, local: S.model.worldToLocal(found.point), depth: found.depth }) });
   }
 }
 
 /** Put the labels in the order of the structures they name, so that the pointers do not cross. */
 function sortBoxes() {
-  const labels = new Map(S.labels.map((l) => [l.box.text, l])), all = S.cfg.boxes || [];
+  const present = S.labels.filter((l) => !isLost(l)), labels = new Map(present.map((l) => [l.box.text, l])), all = S.cfg.boxes || [];
   document.querySelectorAll(".chip").forEach((n) => n.remove());
-  // Labels lie above the pointers, so a pointer from a lower row passes behind the row above it.
+  // Labels lie above the pointers. A lower row points through the outer margin (path, laid out in overlay.py).
   const keep = () => all.forEach((b) => moveBox(b, b.x0, b.y0));
-  if (S.labels.length < 2 || labels.size !== S.labels.length) return keep();
+  if (!present.length || all.length < 2 || labels.size !== present.length) return keep();
   const beside = all.every((b) => b.x0 === all[0].x0) && all[0].x0 >= S.media.x + S.media.w;
   if (!beside) return sortGrid(labels, all) || keep();
   const height = (b) => labels.get(b.text).mesh.localToWorld(labels.get(b.text).local.clone()).project(camera).y;
@@ -335,35 +340,22 @@ function sortBoxes() {
   for (const b of order) {
     const h = b.y1 - b.y0;
     moveBox(b, b.x0, y, gap);
-    const l = labels.get(b.text);
-    if (l) Object.assign(l.box, { y0: y, y1: y + h });
     y += h + gap;
   }
 }
 
 /** Structures at the same height need more than an order by height: swap two labels as long as their pointers cross. */
 function uncross(boxes, labels, first, gap) {
-  const tip = new Map(boxes.map((b) => {
-    const l = labels.get(b.text), p = l.mesh.localToWorld(l.local.clone()).project(camera);
-    return [b, [S.media.x + ((p.x + 1) / 2) * S.media.w, S.media.y + ((1 - p.y) / 2) * S.media.h]];
-  }));
-  const side = (a, b, c) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
-  for (let round = 0, again = true; again && round < 50; round++) {
-    again = false;
+  swapCrossed(boxes, new Map(boxes.map((b) => [b, tipOf(labels.get(b.text))])), () => {
     let y = first.y0;
-    const start = boxes.map((b) => { const h = b.y1 - b.y0, at = [first.x0, y + h / 2]; y += h + gap; return at; });
-    for (let i = 0; i < boxes.length && !again; i++) for (let j = i + 1; j < boxes.length && !again; j++) {
-      const a = tip.get(boxes[i]), b = tip.get(boxes[j]);
-      if (side(start[i], a, start[j]) !== side(start[i], a, b) && side(start[j], b, start[i]) !== side(start[j], b, a)) {
-        [boxes[i], boxes[j]] = [boxes[j], boxes[i]];
-        again = true;
-      }
-    }
-  }
+    return boxes.map((b) => { const h = b.y1 - b.y0, at = [first.x0, y + h / 2]; y += h + gap; return at; });
+  });
 }
 
-/** Copy a label from the frame picture to another place. */
-function moveBox(b, x, y, gap = 0) {
+/** Copy a label from the frame picture to another place. Its pointer always moves with it, also when it is hidden at the end. */
+function moveBox(b, x, y, gap = 0, path = b.path) {
+  const own = S.labels.find((l) => l.from === b);
+  if (own) Object.assign(own.box, { x0: x, x1: x + b.x1 - b.x0, y0: y, y1: y + b.y1 - b.y0, path });
   const frame = document.getElementById("frame"), w = b.x1 - b.x0, h = b.y1 - b.y0;
   // The space below is painted over as well: it still shows parts of the original order.
   for (const [height, bg] of [[h + gap, S.cfg.bgColor], [h + 3, `url(${S.cfg.frameImage}) -${b.x0 - 1}px -${b.y0 - 1}px`]]) {
@@ -374,20 +366,49 @@ function moveBox(b, x, y, gap = 0) {
   }
 }
 
-/** Rows under the picture: structures on the left go to the left column, and the lower ones to the upper row. */
+/** Rows under the picture: swap labels between the slots until no pointer crosses another. Labels without a pointer go last. */
 function sortGrid(labels, all) {
   const size = (b) => `${b.x1 - b.x0}x${b.y1 - b.y0}`;
-  if (labels.size !== all.length || all.some((b) => size(b) !== size(all[0]))) return false;
-  const at = (b) => labels.get(b.text).mesh.localToWorld(labels.get(b.text).local.clone()).project(camera);
-  const slots = all.map((b) => [b.x0, b.y0]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  const left = slots.filter((p) => p[0] === slots[0][0]).length, byX = [...all].sort((a, b) => at(a).x - at(b).x);
-  const low = (a, b) => at(a).y - at(b).y;
-  [...byX.slice(0, left).sort(low), ...byX.slice(left).sort(low)].forEach((b, i) => {
-    const [x, y] = slots[i];
-    moveBox(b, x, y);
-    Object.assign(labels.get(b.text).box, { x0: x, x1: x + b.x1 - b.x0, y0: y, y1: y + b.y1 - b.y0 });
+  if (!labels.size || all.some((b) => !b.path || size(b) !== size(all[0]))) return false;
+  const tip = new Map(all.filter((b) => labels.has(b.text)).map((b) => [b, tipOf(labels.get(b.text))]));
+  const slots = all.map((b) => ({ x0: b.x0, y0: b.y0, path: b.path })), start = (s) => s.path[s.path.length - 1];
+  const used = slots.slice(0, tip.size).sort((a, b) => start(a)[0] - start(b)[0]);
+  const order = [...tip.keys()].sort((a, b) => tip.get(a)[0] - tip.get(b)[0]);
+  swapCrossed(order, tip, () => used.map(start));
+  [...order, ...all.filter((b) => !tip.has(b))].forEach((b, i) => {
+    const { x0, y0, path } = i < used.length ? used[i] : slots[i];
+    moveBox(b, x0, y0, 0, path);
   });
   return true;
+}
+
+/** True when the structure of a label is not in this picture, so that a pointer would show an empty place. */
+function isLost(l, p = l.mesh.localToWorld(l.local.clone()), n = p.clone().project(camera)) {
+  if (!l.mesh.visible) return true;
+  if (S.cut && l.mesh.isMesh && l.mesh.material.clippingPlanes?.length && clipPlane.distanceToPoint(p) < -0.02 * S.radius) return true; // cut away
+  if (S.cut?.all && l.mesh === S.model && clipPlane.distanceToPoint(p) < -0.16) return true; // a place that is cut away
+  return n.x < -1 || n.x > 1 || n.y < -1 || n.y > 1;
+}
+
+/** Where a label points, in pixels of the whole frame. */
+function tipOf(l) {
+  const p = l.mesh.localToWorld(l.local.clone()).project(camera);
+  return [S.media.x + ((p.x + 1) / 2) * S.media.w, S.media.y + ((1 - p.y) / 2) * S.media.h];
+}
+
+function swapCrossed(boxes, tip, starts) {
+  const side = (a, b, c) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
+  for (let round = 0, again = true; again && round < 50; round++) {
+    again = false;
+    const start = starts();
+    for (let i = 0; i < boxes.length && !again; i++) for (let j = i + 1; j < boxes.length && !again; j++) {
+      const a = tip.get(boxes[i]), b = tip.get(boxes[j]);
+      if (side(start[i], a, start[j]) !== side(start[i], a, b) && side(start[j], b, start[i]) !== side(start[j], b, a)) {
+        [boxes[i], boxes[j]] = [boxes[j], boxes[i]];
+        again = true;
+      }
+    }
+  }
 }
 
 const el = (tag, attrs, parent) => {
@@ -406,11 +427,9 @@ function drawMarks(frame) {
     const fresh = S.asked === undefined || Math.floor(frame / 5) !== S.asked, { w, h, data } = fresh ? probe(true) : {};
     if (fresh) S.asked = Math.floor(frame / 5);
     for (const l of S.labels) {
+      l.drawn = false;
       const p = l.mesh.localToWorld(l.local.clone()), n = p.clone().project(camera);
-      if (!l.mesh.visible) continue;
-      if (S.cut && l.mesh.isMesh && l.mesh.material.clippingPlanes?.length && clipPlane.distanceToPoint(p) < -0.02 * S.radius) continue; // cut away
-      if (S.cut?.all && l.mesh === S.model && clipPlane.distanceToPoint(p) < -0.16) continue; // a place that is cut away
-      if (n.x < -1 || n.x > 1 || n.y < -1 || n.y > 1) continue;
+      if (isLost(l, p, n)) continue;
       const tx = mx + ((n.x + 1) / 2) * mw, ty = my + ((1 - n.y) / 2) * mh;
       if (fresh) {
         const px = Math.min(w - 1, Math.floor(((n.x + 1) / 2) * w)), py = Math.min(h - 1, Math.floor(((n.y + 1) / 2) * h)), q = 4 * (py * w + px);
@@ -418,10 +437,11 @@ function drawMarks(frame) {
         l.hidden = front < camera.position.distanceTo(p) - Math.max(0.03 * S.radius, l.depth || 0);
       }
       const hidden = l.hidden, b = l.box, beside = b.x0 >= mx + mw;
-      const sx = beside ? b.x0 : (b.x0 + b.x1) / 2, sy = beside ? (b.y0 + b.y1) / 2 : b.y0;
+      const from = b.path || [beside ? [b.x0, (b.y0 + b.y1) / 2] : [(b.x0 + b.x1) / 2, b.y0]];
+      l.drawn = true;
       const dash = hidden ? { "stroke-dasharray": `${9 * k} ${7 * k}` } : {};
       for (const [stroke, width, op] of [["#000", 7, 0.6], [b.color, 3, 1]]) {
-        el("line", { x1: sx, y1: sy, x2: tx, y2: ty, stroke, "stroke-width": width * k, "stroke-opacity": op, ...dash }, svg);
+        el("polyline", { points: [...from, [tx, ty]].join(" "), fill: "none", "stroke-linejoin": "round", stroke, "stroke-width": width * k, "stroke-opacity": op, ...dash }, svg);
         el("circle", { cx: tx, cy: ty, r: (width > 3 ? 9 : 6.5) * k, fill: width > 3 ? "#000" : hidden ? "none" : b.color, "fill-opacity": width > 3 ? 0.55 : 1, stroke: b.color, "stroke-width": width > 3 ? 0 : 2.5 * k }, svg);
       }
     }
@@ -610,5 +630,10 @@ window.seekFrame = function (frame, total) {
   renderer.render(scene, camera);
   drawMarks(frame);
   return true;
+};
+/** Labels whose pointer is missing in the picture drawn last: their structure is absent, cut away or out of view. */
+window.unpointed = () => {
+  const drawn = new Set(S.labels.filter((l) => l.drawn).map((l) => l.box.text));
+  return (S.cfg.boxes || []).map((b) => b.text).filter((text) => !drawn.has(text));
 };
 window.viewerReady = true;

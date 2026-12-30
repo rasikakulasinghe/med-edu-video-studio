@@ -1,5 +1,7 @@
 // Draws the data in scene.graphic: charts, loops, pathways, decision algorithms and tables.
+// Every SVG text must lie inside the drawing: MedicalScene.tsx checks this and stops the render when one is cut off.
 import React from "react";
+import { FONT } from "./fonts";
 
 type Axis = { label: string; unit?: string; min?: number; max?: number };
 type Series = { name: string; points: [number, number][] };
@@ -35,12 +37,40 @@ function range(a: Axis, values: number[], zero: boolean): [number, number] {
 const show = (v: number) => (Math.abs(v) >= 10000 ? v.toLocaleString("en-US") : String(v)).replace("-", "\u2212");
 const DASH = ["", "14 8", "4 7", "20 7 4 7", "9 5", "2 5"];
 
+let ruler: CanvasRenderingContext2D | null = null;
+/** Width of a text in the font of the slide, so that labels get the room they need. */
+function wide(text: string, size: number, weight = 700): number {
+  ruler ??= document.createElement("canvas").getContext("2d");
+  if (!ruler) return text.length * size * 0.6;
+  ruler.font = `${weight} ${size}px ${FONT}`;
+  return ruler.measureText(text).width;
+}
+/** Break a label at spaces into lines of at most max pixels. */
+function lines(text: string, size: number, max: number): string[] {
+  const out: string[] = [];
+  for (const word of text.split(/\s+/)) {
+    const last = out[out.length - 1];
+    if (last !== undefined && wide(`${last} ${word}`, size) <= max) out[out.length - 1] = `${last} ${word}`;
+    else out.push(word);
+  }
+  return out;
+}
+
 const XYChart: React.FC<Draw<"line_chart" | "loop_chart">> = ({ g, w, h, fs, t, c }) => {
   const all = g.series.flatMap((s) => s.points), marks = g.markers ?? [];
   const [x0, x1] = range(g.x, [...all.map((p) => p[0]), ...marks.map((m) => m.x)], false);
   const [y0, y1] = range(g.y, [...all.map((p) => p[1]), ...marks.map((m) => m.y)], false);
-  const legend = g.series.length > 1;
-  const L = fs * 3.6, R = fs * 1.4, T = fs * (legend ? 3.4 : 1.9), B = fs * 3;
+  const gutter = Math.max(...ticks(y0, y1, 5).map((v) => wide(show(v), fs * 0.9, 400)));
+  const L = Math.max(fs * 3.6, gutter + fs * 0.7), R = fs * 1.4, B = fs * 3;
+  let lx = L, row = 0;
+  const legend = g.series.length < 2 ? [] : g.series.map((s) => {
+    const need = fs * 2.6 + wide(s.name, fs, 400);
+    if (lx > L && lx + need > w) { lx = L; row++; }
+    const at = { x: lx, y: fs * (2.3 + 1.5 * row) };
+    lx += need + fs * 1.2;
+    return at;
+  });
+  const T = fs * (legend.length ? 3.4 + 1.5 * row : 1.9);
   const X = (v: number) => L + ((v - x0) / (x1 - x0)) * (w - L - R), Y = (v: number) => h - B - ((v - y0) / (y1 - y0)) * (h - T - B);
   const loop = g.type === "loop_chart", p = clamp((t - 0.08) / 0.5);
   const drawn = (pts: [number, number][]) => {
@@ -65,7 +95,6 @@ const XYChart: React.FC<Draw<"line_chart" | "loop_chart">> = ({ g, w, h, fs, t, 
     return { d, end, dir, arrows };
   };
   const lw = Math.max(2, fs * 0.15), halo = { stroke: c.surface, strokeWidth: fs * 0.28, paintOrder: "stroke" as const };
-  let lx = L;
   return (
     <svg width={w} height={h} style={{ display: "block" }}>
       {ticks(y0, y1, 5).map((v) => (
@@ -83,13 +112,12 @@ const XYChart: React.FC<Draw<"line_chart" | "loop_chart">> = ({ g, w, h, fs, t, 
       <line x1={L} x2={w - R} y1={h - B} y2={h - B} stroke={c.soft} strokeWidth={Math.max(1, fs * 0.07)} />
       <text x={0} y={fs * 1.1} fontSize={fs} fontWeight={700} fill={c.text}>{withUnit(g.y)}</text>
       <text x={w - R} y={h - fs * 0.35} textAnchor="end" fontSize={fs} fontWeight={700} fill={c.text}>{withUnit(g.x)}</text>
-      {legend && g.series.map((s, i) => {
-        const at = lx;
-        lx += fs * (3.6 + s.name.length * 0.6);
+      {legend.map((at, i) => {
+        const s = g.series[i];
         return (
           <g key={s.name}>
-            <line x1={at} x2={at + fs * 2.2} y1={fs * 2.3} y2={fs * 2.3} stroke={c.series[i % c.series.length]} strokeWidth={lw * 1.2} strokeDasharray={DASH[i % DASH.length]} />
-            <text x={at + fs * 2.6} y={fs * 2.65} fontSize={fs} fill={c.text}>{s.name}</text>
+            <line x1={at.x} x2={at.x + fs * 2.2} y1={at.y} y2={at.y} stroke={c.series[i % c.series.length]} strokeWidth={lw * 1.2} strokeDasharray={DASH[i % DASH.length]} />
+            <text x={at.x + fs * 2.6} y={at.y + fs * 0.35} fontSize={fs} fill={c.text}>{s.name}</text>
           </g>
         );
       })}
@@ -104,11 +132,12 @@ const XYChart: React.FC<Draw<"line_chart" | "loop_chart">> = ({ g, w, h, fs, t, 
         );
       })}
       {marks.map((m, i) => {
-        const right = X(m.x) < L + (w - L - R) * 0.6;
+        const need = wide(m.label, fs) + fs * 0.7, right = X(m.x) + need <= w || X(m.x) < need;
+        const above = Y(m.y) - fs * 1.5 > T - fs * 0.6; // a label on a top point would lie on the legend
         return (
           <g key={i} opacity={clamp((t - 0.6) / 0.06)}>
             <circle cx={X(m.x)} cy={Y(m.y)} r={fs * 0.34} fill={c.text} stroke={c.surface} strokeWidth={fs * 0.12} />
-            <text x={X(m.x) + (right ? 0.65 : -0.65) * fs} y={Y(m.y) - fs * 0.5} textAnchor={right ? "start" : "end"} fontSize={fs} fontWeight={700} fill={c.text} {...halo}>{m.label}</text>
+            <text x={X(m.x) + (right ? 0.65 : -0.65) * fs} y={Y(m.y) + fs * (above ? -0.5 : 1.35)} textAnchor={right ? "start" : "end"} fontSize={fs} fontWeight={700} fill={c.text} {...halo}>{m.label}</text>
           </g>
         );
       })}
@@ -118,7 +147,8 @@ const XYChart: React.FC<Draw<"line_chart" | "loop_chart">> = ({ g, w, h, fs, t, 
 
 const BarChart: React.FC<Draw<"bar_chart">> = ({ g, w, h, fs, t, c }) => {
   const [y0, y1] = range(g.y, g.bars.flatMap((b) => [b.value - (b.error ?? 0), b.value + (b.error ?? 0)]), true);
-  const L = fs * 3.6, T = fs * 3, B = fs * 3.4 + (g.error_label ? fs * 1.3 : 0), slot = (w - L) / g.bars.length, bw = Math.min(slot * 0.5, fs * 4);
+  const gutter = Math.max(...ticks(y0, y1, 5).map((v) => wide(show(v), fs * 0.9, 400)));
+  const L = Math.max(fs * 3.6, gutter + fs * 0.7), T = fs * 3, B = fs * 3.4 + (g.error_label ? fs * 1.3 : 0), slot = (w - L) / g.bars.length, bw = Math.min(slot * 0.5, fs * 4);
   const Y = (v: number) => h - B - ((v - y0) / (y1 - y0)) * (h - T - B);
   return (
     <div style={{ position: "relative", width: w, height: h }}>
@@ -146,7 +176,7 @@ const BarChart: React.FC<Draw<"bar_chart">> = ({ g, w, h, fs, t, c }) => {
         })}
       </svg>
       {g.bars.map((b, i) => (
-        <div key={i} data-fit style={{ position: "absolute", left: L + slot * i + fs * 0.2, width: slot - fs * 0.4, top: h - B + fs * 0.4, height: fs * 2.8, fontSize: fs, lineHeight: 1.25, textAlign: "center", color: c.text, overflowWrap: "break-word" }}>{b.label}</div>
+        <div key={i} data-fit style={{ position: "absolute", left: L + slot * i + fs * 0.2, width: slot - fs * 0.4, top: h - B + fs * 0.4, height: fs * 2.8, fontSize: fs, lineHeight: 1.25, textAlign: "center", color: c.text }}>{b.label}</div>
       ))}
       {g.error_label ? <div style={{ position: "absolute", left: L, bottom: 0, fontSize: fs * 0.9, color: c.soft }}>Error bars: {g.error_label}</div> : null}
     </div>
@@ -155,7 +185,8 @@ const BarChart: React.FC<Draw<"bar_chart">> = ({ g, w, h, fs, t, c }) => {
 
 const Pathway: React.FC<Draw<"pathway">> = ({ g, w, h, fs, t, c }) => {
   const n = g.steps.length, rows = w > h * 1.25 ? (n > 4 ? 2 : 1) : n, cols = Math.ceil(n / rows), side = rows !== n || n === 1;
-  const gx = side ? fs * 4.2 : 0, gy = side ? fs * 1.6 : fs * 2.3, bw = side ? (w - gx * (cols - (rows > 1 ? 0 : 1))) / cols : Math.min(w, fs * 34), bh = Math.min((h - gy * (rows - 1)) / rows, side ? fs * 11 : fs * 6);
+  const word = Math.max(0, ...g.steps.flatMap((s) => (s.link ?? "").split(/\s+/)).map((x) => wide(x, fs * 0.85, 400)));
+  const gx = side ? Math.max(fs * 4.2, word + fs * 0.7) : 0, gy = side ? fs * 1.6 : fs * 2.3, bw = side ? (w - gx * (cols - (rows > 1 ? 0 : 1))) / cols : Math.min(w, fs * 34), bh = Math.min((h - gy * (rows - 1)) / rows, side ? fs * 11 : fs * 6);
   const oy = (h - bh * rows - gy * (rows - 1)) / 2, ox = side ? (rows > 1 ? gx : 0) : (w - bw) / 2;
   return (
     <div style={{ position: "relative", width: w, height: h }}>
@@ -166,7 +197,7 @@ const Pathway: React.FC<Draw<"pathway">> = ({ g, w, h, fs, t, c }) => {
           <div key={i} style={{ opacity: p }}>
             {i > 0 && (side ? (
               <div style={{ position: "absolute", left: x - gx, width: gx, top: y, height: bh, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", color: c.soft, fontSize: fs * 0.85, lineHeight: 1.15, textAlign: "center" }}>
-                {s.link ? <span data-fit>{s.link}</span> : null}
+                {s.link ? <span data-fit style={{ display: "block", width: "100%" }}>{s.link}</span> : null}
                 <svg width={gx * 0.7} height={fs * 1.2} viewBox="0 0 30 12"><path d="M1 6H27M21 1l7 5-7 5" stroke={c.text} strokeWidth={2} fill="none" /></svg>
               </div>
             ) : (
@@ -176,9 +207,9 @@ const Pathway: React.FC<Draw<"pathway">> = ({ g, w, h, fs, t, c }) => {
               </div>
             ))}
             <div data-fit style={{ position: "absolute", boxSizing: "border-box", left: x, top: y, width: bw, height: bh, background: c.box, border: `${fs * 0.1}px solid ${tone}`, borderRadius: fs * 0.5, padding: fs * 0.6, display: "flex", flexDirection: "column", justifyContent: "safe center", gap: fs * 0.2, color: c.text }}>
-              <div style={{ fontSize: fs * 1.1, fontWeight: 700, lineHeight: 1.25, overflowWrap: "break-word" }}>{`${i + 1}. ${s.text}`}</div>
+              <div style={{ fontSize: fs * 1.1, fontWeight: 700, lineHeight: 1.25 }}>{`${i + 1}. ${s.text}`}</div>
               {s.effect ? <div style={{ fontSize: fs * 0.95, fontWeight: 700 }}><span style={{ color: tone }}>{s.effect === "increase" ? "▲" : "▼"}</span>{s.effect === "increase" ? " Increases" : " Decreases"}</div> : null}
-              {s.detail ? <div style={{ fontSize: fs * 0.95, color: c.soft, lineHeight: 1.3, overflowWrap: "break-word" }}>{s.detail}</div> : null}
+              {s.detail ? <div style={{ fontSize: fs * 0.95, color: c.soft, lineHeight: 1.3 }}>{s.detail}</div> : null}
             </div>
           </div>
         );
@@ -227,13 +258,15 @@ function layout(nodes: { id: string }[], edges: { from: string; to: string }[]) 
 
 const Algorithm: React.FC<Draw<"algorithm">> = ({ g, w, h, fs, t, c }) => {
   const lay = React.useMemo(() => layout(g.nodes, g.edges), [g]);
-  const wide = w > h * 1.15, depth = lay.levels.length, most = Math.max(...lay.levels.map((l) => l.length)), lane = lay.back.size ? fs * 1.8 : 0;
-  const along = wide ? w : h, across = (wide ? h : w) - lane, pitch = across / most;
-  const gap = wide ? fs * 5 : fs * 2.6, size = Math.min((along - gap * (depth - 1)) / depth, wide ? fs * 16 : fs * 6.5);
-  const breadth = Math.min(pitch - fs * 0.9, wide ? fs * 7 : fs * 20), step = depth > 1 ? (along - size) / (depth - 1) : 0;
+  const flat = w > h * 1.15, depth = lay.levels.length, most = Math.max(...lay.levels.map((l) => l.length)), lane = lay.back.size ? fs * 1.8 : 0;
+  const along = flat ? w : h, across = (flat ? h : w) - lane, pitch = across / most;
+  const words = g.edges.map((e) => (e.label ? lines(e.label, fs, flat ? fs * 7.5 : Math.min(fs * 9, pitch * 0.45)) : []));
+  const longest = Math.max(0, ...words.flat().map((x) => wide(x, fs))), rows = Math.max(1, ...words.map((x) => x.length));
+  const gap = flat ? Math.max(fs * 5, 2 * longest + fs * 1.6) : fs * (1.3 + 1.3 * rows), size = Math.min((along - gap * (depth - 1)) / depth, flat ? fs * 16 : fs * 6.5);
+  const breadth = Math.min(pitch - fs * 0.9, flat ? fs * 7 : fs * 20), step = depth > 1 ? (along - size) / (depth - 1) : 0;
   const levelOf = (id: string) => lay.levels.findIndex((l) => l.includes(id));
-  const at = (id: string) => { const a = size / 2 + levelOf(id) * (depth > 1 ? Math.min(step, size + gap * 1.6) : 0), b = lay.place.get(id)! * across; return wide ? [a, b] : [b, a]; };
-  const bw = wide ? size : breadth, bh = wide ? breadth : size, line = fs * 0.12;
+  const at = (id: string) => { const a = size / 2 + levelOf(id) * (depth > 1 ? Math.min(step, size + gap * 1.6) : 0), b = lay.place.get(id)! * across; return flat ? [a, b] : [b, a]; };
+  const bw = flat ? size : breadth, bh = flat ? breadth : size, line = fs * 0.12;
   const order = [...g.nodes].sort((a, b) => levelOf(a.id) - levelOf(b.id)).map((n) => n.id);
   const seen = (id: string) => stage(t, order.indexOf(id), g.nodes.length);
   const tone = (k?: string) => (k === "alert" ? c.alert : k === "decision" ? c.series[1] : k === "start" ? c.positive : c.accent);
@@ -246,28 +279,31 @@ const Algorithm: React.FC<Draw<"algorithm">> = ({ g, w, h, fs, t, c }) => {
           let d: string, label: number[];
           if (lay.back.has(i)) {
             const [a, b] = pts, out = across + lane * 0.55;
-            d = wide ? `M${a[0]} ${a[1] + bh / 2}V${out}H${b[0]}V${b[1] + bh / 2}` : `M${a[0] + bw / 2} ${a[1]}H${out}V${b[1]}H${b[0] + bw / 2}`;
-            label = wide ? [(a[0] + b[0]) / 2, out] : [out, (a[1] + b[1]) / 2];
+            d = flat ? `M${a[0]} ${a[1] + bh / 2}V${out}H${b[0]}V${b[1] + bh / 2}` : `M${a[0] + bw / 2} ${a[1]}H${out}V${b[1]}H${b[0] + bw / 2}`;
+            label = flat ? [(a[0] + b[0]) / 2, out] : [out, (a[1] + b[1]) / 2];
           } else {
             const p = pts.map((q) => [...q]), last = p.length - 1;
-            if (wide) { p[0][0] += bw / 2; p[last][0] -= bw / 2; } else { p[0][1] += bh / 2; p[last][1] -= bh / 2; }
+            if (flat) { p[0][0] += bw / 2; p[last][0] -= bw / 2; } else { p[0][1] += bh / 2; p[last][1] -= bh / 2; }
             // Edges leaving one box start at separate points.
             const mates = g.edges.map((x, k) => k).filter((k) => g.edges[k].from === e.from && !lay.back.has(k)).sort((a, b) => lay.place.get(lay.paths[a][1])! - lay.place.get(lay.paths[b][1])!);
-            const off = (mates.indexOf(i) - (mates.length - 1) / 2) * Math.min((wide ? bh : bw) / (mates.length + 1), fs * 3);
-            p[0][wide ? 1 : 0] += off;
+            const off = (mates.indexOf(i) - (mates.length - 1) / 2) * Math.min((flat ? bh : bw) / (mates.length + 1), fs * 3);
+            p[0][flat ? 1 : 0] += off;
             d = `M${p[0]}`;
             for (let k = 1; k <= last; k++) {
               const [a, b] = [p[k - 1], p[k]];
-              const m = wide ? (k === 1 ? a[0] + gap * 0.5 : (a[0] + b[0]) / 2) : (k === 1 ? a[1] + gap * 0.5 : (a[1] + b[1]) / 2);
-              d += wide ? `H${m}V${b[1]}H${b[0]}` : `V${m}H${b[0]}V${b[1]}`;
+              const m = flat ? (k === 1 ? a[0] + gap * 0.5 : (a[0] + b[0]) / 2) : (k === 1 ? a[1] + gap * 0.5 : (a[1] + b[1]) / 2);
+              d += flat ? `H${m}V${b[1]}H${b[0]}` : `V${m}H${b[0]}V${b[1]}`;
             }
-            label = wide ? [p[0][0] + gap * 0.72, p[1][1]] : [p[1][0] + fs * 1.4, p[0][1] + gap * 0.72];
+            label = flat ? [p[0][0] + gap * 0.76, p[1][1]] : [p[1][0] + fs * 0.45, p[0][1] + gap * 0.5 + fs * 0.75];
           }
+          const loopback = lay.back.has(i), from = !flat && !loopback;
+          // Beside a level line the words stand on it; beside a line that goes down they start at its right.
+          const first = label[1] + (flat && !loopback ? -0.45 * fs - (words[i].length - 1) * 1.15 * fs : from ? 0.2 * fs : 0.35 * fs - (words[i].length - 1) * 0.58 * fs);
           const o = Math.min(seen(e.from), seen(e.to));
           return (
             <g key={i} opacity={o}>
               <path d={d} fill="none" stroke={c.text} strokeWidth={line} strokeDasharray={lay.back.has(i) ? `${fs * 0.5} ${fs * 0.35}` : ""} markerEnd="url(#tip)" />
-              {e.label ? <text x={label[0]} y={label[1] + fs * (wide && !lay.back.has(i) ? -0.45 : 0.35)} textAnchor="middle" fontSize={fs} fontWeight={700} fill={c.text} stroke={c.surface} strokeWidth={fs * 0.45} paintOrder="stroke">{e.label}</text> : null}
+              {words[i].length ? <text textAnchor={from ? "start" : "middle"} fontSize={fs} fontWeight={700} fill={c.text} stroke={c.surface} strokeWidth={fs * 0.45} paintOrder="stroke">{words[i].map((x, n) => <tspan key={n} x={label[0]} y={first + n * 1.15 * fs}>{x}</tspan>)}</text> : null}
             </g>
           );
         })}
@@ -282,7 +318,7 @@ const Algorithm: React.FC<Draw<"algorithm">> = ({ g, w, h, fs, t, c }) => {
         const [x, y] = at(n.id), pad = n.kind === "decision" || n.kind === "start" ? fs * 1.1 : fs * 0.6;
         return (
           <div key={n.id} data-fit style={{ position: "absolute", boxSizing: "border-box", left: x - bw / 2, top: y - bh / 2, width: bw, height: bh, padding: `${fs * 0.25}px ${pad}px`, display: "flex", alignItems: "safe center", justifyContent: "center", textAlign: "center", fontSize: fs, lineHeight: 1.22, fontWeight: 700, color: c.text, opacity: seen(n.id) }}>
-            <span style={{ overflowWrap: "break-word", minWidth: 0 }}>{n.kind === "alert" ? <span style={{ color: c.alert }}>⚠ </span> : null}{n.text}</span>
+            <span style={{ minWidth: 0 }}>{n.kind === "alert" ? <span style={{ color: c.alert }}>⚠ </span> : null}{n.text}</span>
           </div>
         );
       })}

@@ -244,7 +244,7 @@ def test_multifile_mesh_and_duplicate_staging(tmp_root: Path) -> None:
     """Verify multi-file .gltf+.bin staging and duplicate filename collision protection."""
     proj = tmp_root / "staging-test"
     run([
-        sys.executable, str(SCRIPTS / "project_init.py"), str(proj),
+        sys.executable, str(SCRIPTS / "project_init.py"), str(proj), "--idea", "Test idea",
         "--title", "Staging Test", "--mode", "3d_anatomy",
         "--sound", "silent", "--subtitles", "off",
     ])
@@ -289,7 +289,7 @@ def test_optional_live_engines(tmp_root: Path, require_live: bool) -> None:
     if remotion_ready:
         proj_rem = tmp_root / "live-remotion-square"
         run([
-            sys.executable, str(SCRIPTS / "project_init.py"), str(proj_rem),
+            sys.executable, str(SCRIPTS / "project_init.py"), str(proj_rem), "--idea", "Test idea",
             "--title", "Live Remotion 1:1 720p Test",
             "--mode", "motion_graphic", "--aspect", "1:1", "--resolution", "720p", "--fps", "30", "--duration", "2",
             "--sound", "silent", "--subtitles", "off",
@@ -305,7 +305,7 @@ def test_optional_live_engines(tmp_root: Path, require_live: bool) -> None:
         (proj_rem / "storyboard.json").write_text(json.dumps(sb, indent=2), encoding="utf-8")
         res_prev = run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_rem), "--preview"])
         assert "remotion_still" in res_prev.stdout
-        run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_rem), "--approve"])
+        run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_rem), "--approve", "--without-previews"])
         run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_rem)])
         print("[PASS] Live Remotion 1:1 720p still + render verified.")
     else:
@@ -314,7 +314,7 @@ def test_optional_live_engines(tmp_root: Path, require_live: bool) -> None:
     if three_ready:
         proj_3d = tmp_root / "live-threejs-batch"
         run([
-            sys.executable, str(SCRIPTS / "project_init.py"), str(proj_3d),
+            sys.executable, str(SCRIPTS / "project_init.py"), str(proj_3d), "--idea", "Test idea",
             "--title", "Live Three.js Batched 3D Accuracy Test",
             "--mode", "3d_anatomy", "--engines", "open_mesh_threejs,procedural_threejs",
             "--aspect", "16:9", "--resolution", "720p", "--fps", "30", "--duration", "2",
@@ -357,9 +357,9 @@ def test_optional_live_engines(tmp_root: Path, require_live: bool) -> None:
         (proj_3d / "storyboard.json").write_text(json.dumps(sb, indent=2), encoding="utf-8")
         res_prev = run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_3d), "--preview"])
         assert res_prev.stdout.count("3d_viewport_still") == 2
-        run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_3d), "--approve"])
+        run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_3d), "--approve", "--without-previews"])
         res_rend = run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_3d)])
-        assert "Batching 2 Three.js 3D scene(s)" in res_rend.stdout
+        assert res_rend.stdout.count(" ready (") == 2
         print("[PASS] Live Three.js batched 2-scene render (procedural heart cutaway + imported .obj intact static view) verified.")
     else:
         print("[SKIP] Live Three.js engine (engine/threejs-anatomy/node_modules not installed).")
@@ -367,7 +367,7 @@ def test_optional_live_engines(tmp_root: Path, require_live: bool) -> None:
     if blender_bin:
         proj_bpy = tmp_root / "live-blender-still"
         run([
-            sys.executable, str(SCRIPTS / "project_init.py"), str(proj_bpy),
+            sys.executable, str(SCRIPTS / "project_init.py"), str(proj_bpy), "--idea", "Test idea",
             "--title", "Live Blender Still",
             "--mode", "3d_anatomy", "--engines", "blender_bpy",
             "--aspect", "16:9", "--fps", "30", "--duration", "1",
@@ -420,7 +420,7 @@ def main() -> int:
         # 2. Test Case A: Silent 16:9 Motion Graphic with --preview, Gate 2 block, SHA-256 cache & Burned-in + Soft Subtitles
         proj_a = tmp_root / "Dr. O'Connor's Aortic Stenosis"
         run([
-            sys.executable, str(SCRIPTS / "project_init.py"), str(proj_a),
+            sys.executable, str(SCRIPTS / "project_init.py"), str(proj_a), "--idea", "Test idea",
             "--title", "Hemodynamics of Severe Aortic Stenosis (AVA < 1.0)",
             "--mode", "motion_graphic",
             "--aspect", "16:9", "--fps", "30", "--duration", "9",
@@ -494,7 +494,7 @@ def main() -> int:
         run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_a), "--scenes", "S99"], expect_ok=False)
 
         # Approve Gate 2 and render
-        run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_a), "--approve"])
+        run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_a), "--approve", "--without-previews"])
         render_scenes(proj_a)
 
         # Verify SHA-256 scene caching skips unchanged scenes on re-run
@@ -505,7 +505,7 @@ def main() -> int:
         sb_edit = json.loads((proj_a / "storyboard.json").read_text(encoding="utf-8"))
         sb_edit["scenes"][1]["title"] = "Subendocardial Ischemia — Revised"
         (proj_a / "storyboard.json").write_text(json.dumps(sb_edit, indent=2), encoding="utf-8")
-        run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_a), "--approve"])
+        run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_a), "--approve", "--without-previews"])
         res_partial = render_scenes(proj_a)
         assert "1 rendered, 1 cached/skipped" in res_partial.stdout
 
@@ -525,7 +525,7 @@ def main() -> int:
         (proj_a / "storyboard.json").write_text(json.dumps(sb_sub_edit, indent=2), encoding="utf-8")
         blocked = run([sys.executable, str(SCRIPTS / "skill_ops.py"), "--resume", str(proj_a), "--dry-run", "--json"], expect_ok=False)
         assert json.loads(blocked.stdout)["reason"] == "changed since approval: S01"
-        run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_a), "--approve"])
+        run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_a), "--approve", "--without-previews"])
         res_sub_plan = json.loads(run([sys.executable, str(SCRIPTS / "skill_ops.py"), "--resume", str(proj_a), "--dry-run", "--json"]).stdout)
         planned = [s["step"] for s in res_sub_plan["planned_steps"]]
         assert "subtitles" in planned and "master" in planned and "render" not in planned, f"Expected subtitles+master on text edit, got: {planned}"
@@ -536,7 +536,7 @@ def main() -> int:
         test_wav = tmp_root / "sample_voice.wav"
         run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=240:duration=6", "-ar", "48000", "-ac", "1", str(test_wav)])
         run([
-            sys.executable, str(SCRIPTS / "project_init.py"), str(proj_b),
+            sys.executable, str(SCRIPTS / "project_init.py"), str(proj_b), "--idea", "Test idea",
             "--title", "Critical View of Safety — Triangle of Calot",
             "--mode", "3d_anatomy",
             "--engines", "open_mesh_threejs,procedural_threejs,blender_bpy",
@@ -592,7 +592,7 @@ def main() -> int:
         }
         (proj_b / "storyboard.json").write_text(json.dumps(sb_b, indent=2), encoding="utf-8")
         run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_b), "--preview"])
-        run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_b), "--approve"])
+        run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_b), "--approve", "--without-previews"])
         render_scenes(proj_b)
         run([sys.executable, str(SCRIPTS / "subtitle_engine.py"), str(proj_b)])
         run([sys.executable, str(SCRIPTS / "audio_master.py"), str(proj_b)])
@@ -615,7 +615,7 @@ def main() -> int:
         wav_c = tmp_root / "voice_c.wav"
         run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=320:duration=4", "-ar", "48000", "-ac", "1", str(wav_c)])
         run([
-            sys.executable, str(SCRIPTS / "project_init.py"), str(proj_c),
+            sys.executable, str(SCRIPTS / "project_init.py"), str(proj_c), "--idea", "Test idea",
             "--title", "Pneumothorax Radiographic Signs",
             "--mode", "still_image",
             "--aspect", "1:1", "--resolution", "720p", "--fps", "30", "--duration", "4",
@@ -651,7 +651,7 @@ def main() -> int:
         run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_c), "--preview"])
         with Image.open(proj_c / "build" / "previews" / "S01.png") as prev_im:
             assert prev_im.size == (720, 720), f"Expected 720x720 1:1 preview, got {prev_im.size}"
-        run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_c), "--approve"])
+        run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_c), "--approve", "--without-previews"])
         run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_c)])
         run([sys.executable, str(SCRIPTS / "subtitle_engine.py"), str(proj_c)])
         ass_text = (proj_c / "build" / "captions_burned.ass").read_text(encoding="utf-8")
@@ -668,7 +668,7 @@ def main() -> int:
             "-c:v", "libx264", "-pix_fmt", "yuv420p", str(sample_clip),
         ])
         run([
-            sys.executable, str(SCRIPTS / "project_init.py"), str(proj_d),
+            sys.executable, str(SCRIPTS / "project_init.py"), str(proj_d), "--idea", "Test idea",
             "--title", "Point-of-Care Lung Ultrasound",
             "--mode", "broll_clip",
             "--aspect", "16:9", "--fps", "30", "--duration", "4",
@@ -705,7 +705,7 @@ def main() -> int:
         (proj_d / "storyboard.json").write_text(json.dumps(sb_d, indent=2), encoding="utf-8")
         res_broll_prev = run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_d), "--preview"])
         assert "broll_keyframe" in res_broll_prev.stdout
-        run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_d), "--approve"])
+        run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(proj_d), "--approve", "--without-previews"])
         run([sys.executable, str(SCRIPTS / "render_orchestrator.py"), str(proj_d)])
         run([sys.executable, str(SCRIPTS / "audio_master.py"), str(proj_d)])
         qa_d = run([sys.executable, str(SCRIPTS / "deliver_qa.py"), str(proj_d)])
@@ -778,7 +778,7 @@ def test_skill_ops_cli(tmp_root: Path, rendered_project: Path) -> None:
     # --resume stays BLOCKED on unapproved project (Gate 2)
     unapproved = tmp_root / "unapproved-ops-test"
     run([
-        sys.executable, str(SCRIPTS / "project_init.py"), str(unapproved),
+        sys.executable, str(SCRIPTS / "project_init.py"), str(unapproved), "--idea", "Test idea",
         "--title", "Gate 2 Guard Test", "--mode", "motion_graphic",
         "--sound", "silent", "--subtitles", "off",
     ])
@@ -821,7 +821,7 @@ def test_skill_ops_cli(tmp_root: Path, rendered_project: Path) -> None:
 
     tts_proj = tmp_root / "offline-tts-test"
     run([
-        sys.executable, str(SCRIPTS / "project_init.py"), str(tts_proj),
+        sys.executable, str(SCRIPTS / "project_init.py"), str(tts_proj), "--idea", "Test idea",
         "--title", "Offline TTS Test", "--mode", "motion_graphic",
         "--sound", "narration_only", "--subtitles", "off", "--level", "fellowship",
     ])
@@ -858,7 +858,7 @@ def test_skill_ops_cli(tmp_root: Path, rendered_project: Path) -> None:
     assert len(qa_ped["pedagogy_warnings"]) >= 3 and qa_ped["status"] == "PASS_WITH_WARNINGS"
 
     # Missing build/voice.wav guard in --resume
-    run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(tts_proj), "--approve"])
+    run([sys.executable, str(SCRIPTS / "storyboard_build.py"), str(tts_proj), "--approve", "--without-previews"])
     res_no_wav = run([sys.executable, ops, "--resume", str(tts_proj), "--json"], expect_ok=False)
     assert res_no_wav.returncode == 2 and json.loads(res_no_wav.stdout)["status"] == "missing_audio"
 
@@ -869,7 +869,7 @@ def test_skill_ops_cli(tmp_root: Path, rendered_project: Path) -> None:
     r2 = ref_dir2 / "ref_diagram.txt"; r2.write_text("Reference B.\n", encoding="utf-8")
     clip_proj = tmp_root / "capcut-clip-4k"
     run([
-        sys.executable, str(SCRIPTS / "project_init.py"), str(clip_proj),
+        sys.executable, str(SCRIPTS / "project_init.py"), str(clip_proj), "--idea", "Test idea",
         "--title", "Triangle of Calot Clip", "--mode", "3d_anatomy",
         "--scene-style", "3d_anatomy_animation", "--aspect", "1:1", "--resolution", "4k",
         "--duration", "20", "--sound", "silent", "--bg-music", "none", "--sfx", "visual_only",

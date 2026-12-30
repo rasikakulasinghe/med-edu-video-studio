@@ -9,7 +9,7 @@
 
 ## Voice
 
-- **Uploaded recording**: `audio_pipeline.py <P> --audio <file>` right after `project_init.py`. The pictures follow the voice; it is never stretched or cut. A silent file is refused.
+- **Uploaded recording**: `audio_pipeline.py <P> --audio <file>` right after `project_init.py`. The pictures follow the voice; it is never stretched or cut. A silent file is refused. Then read `build/voice_timing.txt`, one line for each sentence with its start and end, and cut the scenes at those times.
 - **Generated voice**: only after Gate 2, so that edits cost nothing. Before that, `--estimate-only` gives the timing. Then `--tts kokoro` (free, offline), `gemini` (`GEMINI_API_KEY`) or `elevenlabs` (`ELEVENLABS_API_KEY`). The text spoken is the `narration` of each scene. Scene lengths follow the voice and stay approved. Unchanged scenes are not generated again.
 - Listen to drug names, doses and abbreviations, or ask the user to. Write difficult ones as they are spoken ("twenty five milligrams") in `narration` and as they are read in `subtitle_text`.
 - Cloud voices receive the text: confirm that it has no patient details.

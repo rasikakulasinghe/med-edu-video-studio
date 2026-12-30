@@ -35,7 +35,7 @@ Schematic, marked "not to scale" on screen, no measured scale bar. Names that la
 - `synapse`: presynaptic membrane, synaptic vesicle, neurotransmitter, synaptic cleft, receptor, postsynaptic membrane, mitochondrion
 - `cell`: cell membrane, nucleus, nucleolus, mitochondrion, endoplasmic reticulum, Golgi apparatus
 
-A callout whose text is one of these names points by itself. Otherwise give an `anchor`. A solid line means visible, a dashed line means behind something. There is no nephron or neuron model: use a real mesh or a motion graphic.
+A callout whose text is one of these names points by itself. Otherwise give an `anchor`. If its structure is hidden, cut away or out of view, the label gets no pointer and the renderer says so: fix it. A solid line means visible, a dashed line means behind something. There is no nephron or neuron model: use a real mesh or a motion graphic.
 
 ## Scene fields
 

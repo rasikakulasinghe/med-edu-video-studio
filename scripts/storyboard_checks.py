@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import difflib
+import functools
 import math
 import re
 from pathlib import Path
@@ -10,13 +12,18 @@ from typing import Any
 
 from anatomy_library import closest, is_reviewed, load_model, lookup, model_names, plain
 from common import (
+    SKILL_ROOT,
+    STATUS_FIELDS,
     VOICE_MODES,
     callout_text,
     is_valid_scene_id,
+    load_brand_kit,
+    load_json,
     mesh_companion_refs,
     narration_text,
     probe_media_duration,
 )
+from overlay import build_frame, uncovered_chars
 
 ORGAN_PRESETS = ("heart", "vessel", "biliary", "brain", "kidney", "lung", "synapse", "cell")
 RETIRED_PRESETS = {
@@ -32,6 +39,7 @@ MOTIONS = ("orbit", "static", "pulse", "turntable", "gentle_zoom")
 MODEL_UNITS = {"mm": 1.0, "cm": 10.0, "m": 1000.0, "um": 0.001, "µm": 0.001, "nm": 1e-6}
 GRAPHIC_TYPES = ("line_chart", "loop_chart", "bar_chart", "pathway", "algorithm", "table")
 SCALE_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(nm|µm|μm|um|mm|cm|m)\s*$")
+TEXT_FIELDS = ("title", "chapter", "narration", "subtitle_text", "on_screen_text", "visual_directive", "citation_tag", "clinical_teaching_point")
 # Pictures that must not drift or be cropped unless the author asks for it.
 STILL_SPECIALTIES = {"radiology", "pathology"}
 
@@ -65,10 +73,51 @@ def scene_engines(scene: dict[str, Any], project: dict[str, Any]) -> list[str]:
     return list(project["video"].get("engines_3d") or [])
 
 
+@functools.lru_cache(maxsize=1)
+def _known_fields() -> frozenset[str]:
+    schema = load_json(SKILL_ROOT / "templates" / "project_schema.json")
+    return frozenset(schema["properties"]["scenes"]["items"]["properties"]) | STATUS_FIELDS
+
+
+def _merged(notes: list[str]) -> list[str]:
+    """Say the same thing about several scenes once."""
+    scenes: dict[str, list[str]] = {}
+    for note in notes:
+        head, sep, rest = note.partition(": ")
+        if sep and head.startswith("Scene "):
+            scenes.setdefault(rest, []).append(head[6:])
+        else:
+            scenes.setdefault(note, [])
+    return [f"Scene{'s' if len(ids) > 1 else ''} {', '.join(ids)}: {text}" if ids else text for text, ids in scenes.items()]
+
+
+def library_notes(scene: dict[str, Any]) -> tuple[str, ...]:
+    """What the picture must say about a library model: the credit that its licence asks for, and a missing review."""
+    library = load_model(scene.get("anatomy_model"))
+    if library is None:
+        return ()
+    return (library["credit"],) if is_reviewed(library) else (library["credit"], "Model not yet reviewed by a clinician")
+
+
+def frame_notes(scene: dict[str, Any], project: dict[str, Any], project_dir: Path) -> tuple[bool, tuple[str, ...]]:
+    """(schematic model, notes about the model) for the footer of a scene."""
+    if project["video"]["mode"] != "3d_anatomy" or scene_asset(scene, project_dir) is not None or custom_script(scene, project_dir, "mjs") is not None:
+        return False, ()
+    notes = library_notes(scene)
+    return bool(scene.get("anatomy_preset")) and not notes, notes
+
+
 def _check_points(points: Any) -> bool:
     return isinstance(points, list) and len(points) >= 2 and all(
         isinstance(p, (list, tuple)) and len(p) == 2 and _num(p[0]) is not None and _num(p[1]) is not None for p in points
     )
+
+
+def _outside(axis: dict[str, Any], values: list[float], name: str) -> list[str]:
+    """A value beyond a fixed axis range would be drawn outside the chart, or not at all."""
+    lo, hi = _num(axis.get("min")), _num(axis.get("max"))
+    bad = [v for v in values if (lo is not None and v < lo) or (hi is not None and v > hi)]
+    return [f"graphic.{name} runs from {axis.get('min', 'auto')} to {axis.get('max', 'auto')}, but the data has {bad[0]:g}; widen the range or leave min and max out."] if bad else []
 
 
 def check_graphic(graphic: Any) -> list[str]:
@@ -101,6 +150,10 @@ def check_graphic(graphic: Any) -> list[str]:
         for m in graphic.get("markers") or []:
             if not isinstance(m, dict) or _num(m.get("x")) is None or _num(m.get("y")) is None or not m.get("label"):
                 errs.append("each graphic.markers entry needs x, y and label.")
+        if not errs:
+            points = [p for s in series for p in s["points"]] + [[m["x"], m["y"]] for m in graphic.get("markers") or []]
+            for i, ax in enumerate(("x", "y")):
+                errs += _outside(graphic[ax], [p[i] for p in points], ax)
     elif kind == "bar_chart":
         axis = graphic.get("y")
         if not isinstance(axis, dict) or not axis.get("label") or "unit" not in axis:
@@ -113,6 +166,12 @@ def check_graphic(graphic: Any) -> list[str]:
                 errs.append("each graphic.bars entry needs a label and a numeric value.")
             elif b.get("error") is not None and not graphic.get("error_label"):
                 errs.append("error bars need graphic.error_label (SD, SE or 95% CI).")
+            elif b.get("error") is not None and (_num(b["error"]) is None or b["error"] < 0):
+                errs.append("the error of a bar must be a number, 0 or more.")
+        if not errs:
+            if (_num(axis.get("min")) or 0) > 0 or (_num(axis.get("max")) or 0) < 0:
+                errs.append("bars are compared by their length, so the axis of a bar_chart must include 0; leave out graphic.y min and max.")
+            errs += _outside(axis, [b["value"] + k * (b.get("error") or 0) for b in bars for k in (-1, 1)], "y")
     elif kind == "pathway":
         steps = graphic.get("steps")
         if not isinstance(steps, list) or not 2 <= len(steps) <= 8 or not all(isinstance(s, dict) and s.get("text") for s in steps):
@@ -130,6 +189,8 @@ def check_graphic(graphic: Any) -> list[str]:
             if len(set(ids)) != len(ids):
                 errs.append("graphic.nodes ids must be unique.")
             bad = [e for e in edges if not isinstance(e, dict) or e.get("from") not in ids or e.get("to") not in ids]
+            if any(len(str(e.get("label") or "")) > 40 for e in edges if isinstance(e, dict)):
+                errs.append("an edge label may have at most 40 characters; put the rest in the box.")
             if bad:
                 errs.append("graphic.edges must join ids that exist in graphic.nodes.")
             else:
@@ -159,6 +220,14 @@ def _graphic_strings(node: Any) -> list[str]:
 def _check_library(sc: dict[str, Any], library: dict[str, Any], errors: list[str], warnings: list[str]) -> None:
     """Names are checked against the model's own list, so a wrong label is found before anything is drawn."""
     names = lookup(library)
+    parts = {s["name"]: s.get("part_of") for s in library["structures"]}
+    hidden = {names.get(plain(n)) for n in (sc.get("hide_structures") or []) if isinstance(sc.get("hide_structures"), list)}
+
+    def is_hidden(target: str) -> bool:
+        def gone(name: str | None) -> bool:
+            return name is not None and (name in hidden or gone(parts.get(name)))
+
+        return all(any(gone(n) for n in (t, target)) for t in target.split(" / "))
 
     def missing(name: str) -> str:
         near = closest(library, name)
@@ -167,9 +236,13 @@ def _check_library(sc: dict[str, Any], library: dict[str, Any], errors: list[str
     for c in sc.get("callouts") or []:
         anchor = c.get("anchor") if isinstance(c, dict) else None
         text = callout_text(c)
-        if isinstance(anchor, str) and anchor and plain(anchor) not in names:
+        named = [plain(anchor)] if isinstance(anchor, str) and anchor else [] if anchor else [plain(t) for t in (text, re.sub(r"\(.*?\)", "", text), text.split(":")[0])]
+        target = next((names[n] for n in named if n in names), None)
+        if target and is_hidden(target):
+            errors.append(f"label '{text}' names a structure that hide_structures removes.")
+        elif isinstance(anchor, str) and anchor and plain(anchor) not in names:
             errors.append(missing(anchor))
-        elif not anchor and not any(plain(t) in names for t in (text, re.sub(r"\(.*?\)", "", text), text.split(":")[0])):
+        elif not anchor and target is None:
             warnings.append(f"label '{text}' gets no pointer: {missing(text)}")
     for key in ("hide_structures", "see_through_structures"):
         wanted = sc.get(key) or []
@@ -177,6 +250,11 @@ def _check_library(sc: dict[str, Any], library: dict[str, Any], errors: list[str
             errors.append(f"{key} must be a list of names.")
             continue
         errors += [f"{key}: {missing(str(n))}" for n in wanted if plain(n) not in names or plain(n) in map(plain, library["landmarks"])]
+    cut = sc.get("cutaway") if isinstance(sc.get("cutaway"), dict) else {}
+    for n in cut.get("target_meshes") or [] if isinstance(cut.get("target_meshes") or [], list) else []:
+        # The engine also takes a part of a name, so "ventricle" cuts both ventricles.
+        if not any(plain(n) in plain(s) for s in parts):
+            errors.append(f"cutaway.target_meshes: {missing(str(n))} Use the structure's own name.")
     if (sc.get("model_units") or "mm") != "mm":
         errors.append("library models are in mm; leave model_units out.")
     if not is_reviewed(library):
@@ -255,8 +333,16 @@ def _check_3d(sc: dict[str, Any], project: dict[str, Any], project_dir: Path, er
             errors.append(f"camera.{key} must be a number.")
     if _num(cam.get("distance")) is not None and cam["distance"] <= 0:
         errors.append("camera.distance must be above 0.")
+    for name, value in (("camera.target", cam.get("target")), ("model_rotation", sc.get("model_rotation"))):
+        if value is not None and not (isinstance(value, list) and len(value) == 3 and all(_num(v) is not None for v in value)):
+            errors.append(f"{name} must be three numbers [x, y, z].")
 
     cut = sc.get("cutaway") or {}
+    if not isinstance(cut, dict):
+        errors.append('cutaway must be an object such as { "enabled": true }.')
+        cut = {}
+    if cut.get("target_meshes") is not None and not isinstance(cut["target_meshes"], list):
+        errors.append("cutaway.target_meshes must be a list of names.")
     if cut.get("enabled"):
         if cut.get("axis", "x") not in ("x", "y", "z"):
             errors.append("cutaway.axis must be x, y or z.")
@@ -321,13 +407,15 @@ def validate_storyboard(
     project: dict[str, Any], scenes: Any, project_dir: Path, need_media: bool = True
 ) -> tuple[list[str], list[str]]:
     """Return (errors, warnings), each naming its scene. Errors stop previews, approval, rendering and delivery."""
-    from overlay import uncovered_chars
-
     errors: list[str] = []
     warnings: list[str] = []
     if not isinstance(scenes, list) or not scenes:
         return ["storyboard.json contains no scenes."], []
     mode = project["video"]["mode"]
+    try:
+        brand = load_brand_kit(project_dir)
+    except (FileNotFoundError, ValueError):
+        brand = load_brand_kit(project_dir, "clinical-dark-studio")
     seen: set[str] = set()
     for idx, sc in enumerate(scenes, 1):
         if not isinstance(sc, dict):
@@ -342,6 +430,15 @@ def validate_storyboard(
         elif sid in seen:
             e.append("this scene_id is used twice; each scene needs its own.")
         seen.add(sid)
+        wrong = [k for k in TEXT_FIELDS if sc.get(k) is not None and not isinstance(sc[k], str)]
+        if wrong:
+            errors.append(f"{label}: {', '.join(wrong)} must be text in quotes.")
+            continue
+        for key in sorted(set(sc) - _known_fields()):
+            near = difflib.get_close_matches(key, _known_fields(), n=1, cutoff=0.7)
+            # Words or labels under a misspelt name would be missing from the clip.
+            lost = near and sc[key] and not sc.get(near[0])
+            (e if lost else w).append(f"'{key}' is not a known field and does nothing" + (f"; did you mean '{near[0]}'?" if near else "."))
         if not str(sc.get("title") or "").strip():
             e.append("title is missing.")
         if not str(sc.get("visual_directive") or "").strip():
@@ -381,6 +478,8 @@ def validate_storyboard(
         focus = sc.get("focus")
         if focus is not None and not (isinstance(focus, list) and len(focus) == 2 and all(_num(v) is not None and 0 <= v <= 1 for v in focus)):
             e.append("focus must be [x, y] as fractions of the picture (0 to 1).")
+        elif focus is not None and any(isinstance(c, dict) and c.get("anchor") for c in callouts):
+            w.append("focus is not used, because labels with an anchor keep the picture still.")
         fz = sc.get("focus_zoom")
         if fz is not None and not 1 <= (_num(fz) or 0) <= 4:
             e.append("focus_zoom must be between 1 and 4.")
@@ -403,6 +502,16 @@ def validate_storyboard(
             msg = f"no available font can draw {' '.join(boxes[:12])}; install a font for that script."
             (e if mode in {"still_image", "broll_clip"} else w).append(msg)
 
+        if not e and mode != "motion_graphic" and sc.get("frame") is not False:
+            # Lay the frame out without drawing it, so that a text that does not fit is found now and not after a render.
+            schematic, notes = frame_notes(sc, project, project_dir)
+            try:
+                build_frame(sc, project, brand, None, schematic=schematic, model_notes=notes)
+            except ValueError as exc:
+                e.append(str(exc))
+        elif mode != "motion_graphic" and sc.get("frame") is False and (sc.get("on_screen_text") or callouts):
+            w.append("with \"frame\": false no text or label is drawn; on_screen_text and callouts are ignored.")
+
         if need_media and dur is not None:
             if mode == "3d_anatomy":
                 _check_3d(sc, project, project_dir, e, w)
@@ -414,4 +523,4 @@ def validate_storyboard(
         warnings.extend(f"{label}: {m}" for m in w)
     if project["audio"]["sound_mode"] in VOICE_MODES and not any(narration_text(s) for s in scenes if isinstance(s, dict)):
         warnings.append("No scene has narration, although the project is set to have a voice.")
-    return errors, warnings
+    return errors, _merged(warnings)

@@ -126,6 +126,17 @@ def _word_aligned_span(
     return float(words_in_scene[word_offset]["start"]), float(words_in_scene[end_idx]["end"])
 
 
+def balanced_lines(text: str, max_chars: int) -> list[str]:
+    """Lines of similar length: the last caption of a sentence is then not a single word."""
+    lines = textwrap.wrap(text, width=max_chars, break_on_hyphens=False)
+    for width in range(max_chars - 1, max_chars // 2, -1):
+        narrower = textwrap.wrap(text, width=width, break_on_hyphens=False)
+        if len(narrower) > len(lines) or max(map(len, narrower), default=0) > max_chars:
+            break
+        lines = narrower
+    return lines
+
+
 def build_cues_from_scenes(
     scenes: list[dict[str, Any]],
     max_chars: int,
@@ -157,7 +168,7 @@ def build_cues_from_scenes(
             dur = max(0.2, min(scene_end, scene_start + float(window[1]) + 0.3) - start)
             scene_end = start + dur
 
-        wrapped_all = textwrap.wrap(raw, width=max_chars, break_on_hyphens=False)
+        wrapped_all = balanced_lines(raw, max_chars)
         groups = [wrapped_all[i : i + max_lines] for i in range(0, len(wrapped_all), max_lines)]
         if not groups:
             continue

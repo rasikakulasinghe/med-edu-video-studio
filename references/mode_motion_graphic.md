@@ -20,5 +20,7 @@ Each scene draws its data from `graphic`. Without it, the scene shows title, tex
 
 - Use real numbers with a source in `citation_tag`. For a typical curve without data put "Schematic" in the title.
 - Give enough points for a smooth curve: lines join the points exactly, nothing is smoothed.
+- Leave `min` and `max` out unless they matter: a value outside them is refused, and the axis of a `bar_chart` always includes 0.
+- An edge label has at most 40 characters; it is broken into lines.
 - Series differ by colour and by dash, never by red and green alone.
 - Text shrinks a little to fit. If it still does not fit, the render stops and says which text: shorten it or split the scene.

@@ -9,9 +9,12 @@ import sys
 from pathlib import Path
 
 from common import (
+    SETTINGS,
+    VOICE_MODES,
     find_brand_kit,
     load_json,
     save_json,
+    settings_not_asked,
     slugify,
     unique_dest_path,
     utc_now,
@@ -57,9 +60,9 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--sound",
-        default="narration_sfx_music",
+        default="silent",
         choices=["silent", "narration_only", "narration_sfx_music", "music_only"],
-        help="music_only is music and/or soft cues without a voice.",
+        help="Default silent. music_only is music and/or soft cues without a voice.",
     )
     parser.add_argument(
         "--bg-music",
@@ -90,7 +93,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--subtitles",
-        default="both",
+        default="off",
         choices=["off", "burned_in", "soft_srt_vtt", "both"],
     )
     parser.add_argument("--specialty", default="internal_medicine", help="Medical specialty tag.")
@@ -113,6 +116,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--idea", default="", help="Title of the clip concept the user picked. Records Gate 1 as approved.")
     parser.add_argument("--treatment", default="", help="Visual treatment the user picked, if they chose between treatments.")
     parser.add_argument("--spelling", default="keep", choices=["keep", "british", "american"], help="Spelling used in the subtitles.")
+    parser.add_argument(
+        "--asked", default="",
+        help=f"Comma-separated settings the user chose or stated ({', '.join(k for k, _, _ in SETTINGS)}), or 'all'. The others are listed as not asked.",
+    )
+    parser.add_argument("--user-delegated", action="store_true", help="The user told the skill to decide the settings that were not asked.")
     parser.add_argument("--force", action="store_true", help="Replace the settings of an existing project (a copy is kept).")
     parser.add_argument("--no-citations", action="store_true", help="Disable on-screen citation tags.")
     parser.add_argument("--no-disclaimer", action="store_true", help="Disable educational disclaimer.")
@@ -149,6 +157,12 @@ def main() -> int:
 
     if args.duration <= 0 or args.duration > 3600:
         print(f"ERROR: --duration must be between 1 and 3600 seconds (got {args.duration}).", file=sys.stderr)
+        return 2
+
+    known = [k for k, _, _ in SETTINGS]
+    asked = {a.strip().lower() for a in args.asked.split(",") if a.strip()}
+    if asked - {*known, "all"}:
+        print(f"ERROR: --asked does not know {', '.join(sorted(asked - set(known)))}; use {', '.join(known)} or all.", file=sys.stderr)
         return 2
 
     width, height = _resolve_dimensions(args.aspect, args.resolution)
@@ -249,6 +263,11 @@ def main() -> int:
     if sound == "silent" and (bg_music != "none" or event_sfx in {"subtle_clinical", "custom"}):
         sound = "music_only"
         print("Note: music or sound effects were asked for, so the sound mode is 'music_only' instead of 'silent'.")
+    if sound == "silent" and (has_audio or args.tts != "none"):
+        sound = "narration_only"
+        print("Note: a voice was given, so the sound mode is 'narration_only' instead of 'silent'.")
+    if sound in VOICE_MODES and args.tts == "none" and not has_audio:
+        print("Note: the clip has a voice, but none is chosen yet. Ask: own recording (--audio-file), kokoro, gemini or elevenlabs.")
     if bg_music == "custom" and custom_music_rel is None:
         print("ERROR: --bg-music custom needs --music-file.", file=sys.stderr)
         return 2
@@ -324,6 +343,7 @@ def main() -> int:
             "storyboard_approved": False,
             "storyboard_approved_at": None,
         },
+        "decisions": {k: "user" if k in asked or "all" in asked else "delegated" if args.user_delegated else "default" for k in known},
         "scenes": [],
     }
 
@@ -362,6 +382,10 @@ def main() -> int:
     print(f"  Format    : {args.aspect} ({width}x{height} @ {args.fps} fps), target {args.duration}s")
     print(f"  Audio     : {sound} (music={bg_music}, sfx={event_sfx}) | Subtitles: {args.subtitles}")
     print(f"  Brand Kit : {brand_data['name']} ({args.brand})")
+    if settings_not_asked(project):
+        print(f"  Not asked : {'; '.join(settings_not_asked(project))}. Ask the user, or tell them now.")
+    if not project["gates"]["idea_approved"]:
+        print("  Gate 1    : PENDING. Approval of the storyboard is refused until the user has picked an idea (storyboard_build.py --idea).")
     return 0
 
 

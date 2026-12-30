@@ -145,6 +145,20 @@ def _faster_whisper_model(offline: bool) -> Any:
     return WhisperModel("base", device="cpu", compute_type="int8", local_files_only=offline)
 
 
+@functools.lru_cache(maxsize=1)
+def _openai_whisper_model() -> Any:
+    import whisper  # type: ignore
+
+    return whisper.load_model("base")
+
+
+@functools.lru_cache(maxsize=1)
+def _kokoro_pipeline() -> Any:
+    from kokoro import KPipeline  # type: ignore
+
+    return KPipeline(lang_code="a")
+
+
 def transcribe_with_whisper(wav_path: Path) -> tuple[str, list[dict[str, Any]]] | None:
     """Use faster-whisper or openai-whisper if installed locally (honors MED_EDU_OFFLINE=1)."""
     offline = is_offline_mode()
@@ -172,10 +186,7 @@ def transcribe_with_whisper(wav_path: Path) -> tuple[str, list[dict[str, Any]]] 
             return None
 
     try:
-        import whisper  # type: ignore
-
-        model = whisper.load_model("base")
-        res = model.transcribe(str(wav_path), word_timestamps=True)
+        res = _openai_whisper_model().transcribe(str(wav_path), word_timestamps=True)
         words = []
         for seg in res.get("segments", []):
             for w in seg.get("words", []):
@@ -207,10 +218,9 @@ def synthesize_tts(provider: str, text: str, out_wav: Path, voice_id: str = "") 
         try:
             import numpy as np  # type: ignore
             import soundfile as sf  # type: ignore
-            from kokoro import KPipeline  # type: ignore
+            pipeline = _kokoro_pipeline()  # loaded once: it takes several seconds
         except ImportError as exc:
             raise RuntimeError("Offline Kokoro TTS requires 'kokoro', 'soundfile', and 'numpy' packages.") from exc
-        pipeline = KPipeline(lang_code="a")
         voice = voice_id or "am_michael"
         chunks = [audio for _, _, audio in pipeline(text, voice=voice) if audio is not None and len(audio) > 0]
         if not chunks:
@@ -389,10 +399,16 @@ def voice_scenes(
         dur = float(sc["duration_sec"])
         sc["start_sec"] = round(cursor, 3)
         if i in speech:
-            heard = transcribe_with_whisper(part)
-            if heard is not None:
+            # The words of an unchanged part were already timed; listening again takes longer than making the speech.
+            known = part.with_suffix(".json")
+            timed = load_json(known) if known.exists() else None
+            if timed is None:
+                heard = transcribe_with_whisper(part)
+                if heard is not None:
+                    timed = heard[1]
+                    save_json(known, timed)
+            if timed is not None:
                 source = "whisper"
-                timed = heard[1]
             else:
                 timed = estimate_word_timings(narration_text(sc), length)
             offset = cursor + LEAD_SEC
@@ -412,6 +428,20 @@ def voice_scenes(
         check=True,
     )
     return words, source
+
+
+def write_sentence_times(path: Path, text: str, words: list[dict[str, Any]]) -> int:
+    """One line for each sentence with its start and end: short enough to read, unlike words.json. Returns the number of lines."""
+    sentences = _split_clinical_sentences(text)
+    counts = [len(s.split()) for s in sentences]
+    rows, done = [], 0
+    for sentence, n in zip(sentences, counts):
+        first = min(len(words) - 1, round(done / sum(counts) * len(words)))
+        done += n
+        last = max(first, round(done / sum(counts) * len(words)) - 1)
+        rows.append(f"{words[first]['start']:7.2f} - {words[last]['end']:7.2f}  {sentence}")
+    path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    return len(rows)
 
 
 def _word_overlap(a: str, b: str) -> float:
@@ -450,10 +480,13 @@ def main() -> int:
     scenes: list[dict[str, Any]] = sb.get("scenes", [])
     spoken = "\n".join(t for t in (narration_text(s) for s in scenes if isinstance(s, dict)) if t)
 
+    if (args.audio or args.tts) and not args.estimate_only and project["audio"]["sound_mode"] not in VOICE_MODES:
+        # A voice was asked for by name, so it is never dropped without a word.
+        new_mode = "narration_sfx_music" if project["audio"]["sound_mode"] == "music_only" else "narration_only"
+        print(f"Note: the project was '{project['audio']['sound_mode']}'; its sound is now '{new_mode}', because a voice was given.")
+        project["audio"].update(sound_mode=new_mode, target_lufs=-14.0)
     has_voice = project["audio"]["sound_mode"] in VOICE_MODES
     if not has_voice or args.estimate_only:
-        if not has_voice and (args.audio or args.tts):
-            print(f"Note: project sound_mode is '{project['audio']['sound_mode']}'; estimating reading timing without a voice.")
         target_dur = float(project["video"]["target_duration_sec"])
         words = estimate_word_timings(spoken or script_text, target_dur)
         save_json(words_path, {"source": "estimated", "duration_sec": target_dur, "words": words})
@@ -489,6 +522,7 @@ def main() -> int:
             project["intake"]["has_audio"] = True
             for sc in scenes:
                 sc.pop("voice_sec", None)
+            transcript = ""
             whisper_res = transcribe_with_whisper(out_wav)
             measured = probe_media_duration(out_wav) or 0.0
             if whisper_res is not None:
@@ -543,6 +577,14 @@ def main() -> int:
         total = sum(float(s.get("duration_sec") or 0) for s in scenes)
         if measured > total + 0.25:
             print(f"WARNING: the recording lasts {measured:.2f} s but the scenes last {total:.2f} s; lengthen the scenes before mastering.", file=sys.stderr)
+    said = (script_text or spoken or transcript) if args.audio else ""
+    if said and words:
+        times = project_dir / "build" / "voice_timing.txt"
+        n = write_sentence_times(times, said, words)
+        exact = "" if source == "whisper" else " (estimated from the text; install faster-whisper for measured times)"
+        print(f"Sentence times: {times} ({n} lines){exact}. Fit the scenes to them.")
+    elif args.audio and not words:
+        print("Note: no speech recognition and no script, so the words are unknown. Ask the user for the text, or install faster-whisper.")
     print(f"Audio ready: {out_wav} (measured duration: {measured:.2f}s, timing: {source}, words: {len(words)})")
     return 0
 

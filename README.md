@@ -1,8 +1,8 @@
-# `med-edu-video-studio`: Medical Education Video Studio (`v0.3.0`)
+# `med-edu-video-studio`: Medical Education Video Studio (`v0.4.0`)
 
 A skill for **Claude** and **Google Antigravity** that makes anatomically and physiologically accurate teaching clips for doctors and students, from a topic, script, voice recording, scan, slide or 3D model. Clips are MP4 (`16:9`, `9:16` or `1:1`, `720p`, `1080p` or `4K`) that join cleanly in CapCut or any editor.
 
-You pick an idea, approve a storyboard with real previews, and get a checked video. Nothing is rendered before you approve.
+You answer two short question cards (or say "you decide"), pick an idea, approve a storyboard with real previews, and get a checked video with its credits. Nothing is rendered before you approve.
 
 ## What it makes
 
@@ -20,6 +20,8 @@ Sound can be off, your own recording, a free offline voice, a cloud voice, or mu
 - Facts that you did not supply need a source; anything marked `UNVERIFIED` blocks approval.
 - Approval belongs to the exact content. A later change to words, pictures or labels reopens it.
 - The organ in a 3D scene is always named, never guessed. Real models show their source, and say so until a clinician has reviewed them. Schematic organs say that they are schematic.
+- Text is never cut off without a word: what does not fit is an error that says what to shorten. A label whose structure cannot be seen gets no pointer, and you are told.
+- Pictures and models are downloaded only if they are public domain, CC0 or CC BY, unless you accept another licence.
 - Subtitles never replace one medical word with another. Possible misspellings are listed for you.
 - The quality check fails for missing engines, cut-off audio, out-of-date parts and wrong sizes.
 - **A clinician must still check the content.** The software cannot judge medicine.

@@ -1,4 +1,4 @@
-# User Guide: `med-edu-video-studio` (`v0.3.0`)
+# User Guide: `med-edu-video-studio` (`v0.4.0`)
 
 For clinicians and teachers who want accurate teaching clips, in Claude or Google Antigravity. In the commands, `<skill>` is the skill folder and `<P>` is your project folder.
 
@@ -15,12 +15,12 @@ For clinicians and teachers who want accurate teaching clips, in Claude or Googl
 
 Ask in plain words: "Make a 45 second clip on the bundle branches for final year students." The app then:
 
-1. asks only for what is missing, on cards with up to four choices;
+1. asks only for what is missing, on two short cards with a recommended choice for each question. Say "you decide" at any time to skip them;
 2. offers three or four ideas. **You pick one (first approval).**
-3. writes the storyboard, checks it, and draws a real preview of every scene;
+3. writes the storyboard, checks it, and draws a real preview of every scene, all on one picture that you can read on a phone;
 4. shows the storyboard, the facts and their sources. **You approve it (second approval).**
 5. makes the voice, renders, adds sound and subtitles, and runs the quality check;
-6. gives you the video, the subtitles, the voice file and the source list.
+6. gives you the video, the subtitles, the voice file and `credits.md` with sources and licences.
 
 ### What protects accuracy, and what does not
 
@@ -88,17 +88,19 @@ Keys are read only from environment variables. Never paste a key into the chat.
 
 ## 4. What you choose
 
-| Choice | Options | If you say nothing |
+You are asked about each of these, unless your message already says it. If you say "you decide", the choice in the last column is used and named, and you can still change it at the storyboard. Three things are always asked: the two approvals, sending anything to a cloud service, and pictures with a restrictive licence.
+
+| Choice | Options | If you say "you decide" |
 | :--- | :--- | :--- |
-| Visuals, one kind for each clip | 3D anatomy, charts and pathways, image or scan, footage | asked |
-| Length | under 15 s to 3 min; your recording sets it if you have one | asked |
+| Visuals, one kind for each clip | 3D anatomy, charts and pathways, image or scan, footage | the kind that fits the topic |
+| Length | under 15 s to 3 min; your recording sets it if you have one | 30 to 60 s |
 | Shape | 16:9, 9:16, 1:1 | 16:9 |
 | Size | 720p, 1080p, 4K | 1080p |
-| Sound | silent, voice, voice with music or cues, music only | silent |
+| Sound | silent, voice, voice with music or cues, music only | silent (your recording, if you gave one) |
 | Subtitles | off, file for CapCut, burned in, both | off |
 | Theme | dark clinical, high contrast, light journal, or your own | dark clinical |
 | Level | undergraduate to specialist | postgraduate |
-| References | your files, or cited guidelines and papers | asked |
+| References | your files, or cited guidelines and papers | cited guidelines and papers |
 
 ### 3D anatomy
 
@@ -124,13 +126,13 @@ A scan is never cropped, stretched or turned, so its side marker stays visible. 
 
 **Idea.** You see three or four ideas, each with what is shown and what it teaches. Pick one, mix them, or ask for more.
 
-**Storyboard.** You see one preview for each scene, the words, the labels, the facts with sources, and a file `storyboard_viewer.html` that you can open in a browser. There you can mark scenes to change, then copy your notes into the chat. Check above all:
+**Storyboard.** You see one preview for each scene (together on `storyboard_sheet_1.jpg`), the words, the labels, the facts with sources, the settings nobody asked you about, and a file `storyboard_viewer.html` that you can open in a browser. There you can approve all scenes or mark some to change, then copy your notes into the chat. Check above all:
 
 - side: from the front, the patient's left is on the right of the picture;
 - that each label points to the right structure;
 - numbers, units, doses and spelling.
 
-No voice is made and nothing is rendered before you approve. Scene lengths that follow the voice do not need a new approval.
+No voice is made and nothing is rendered before you approve. The program refuses an approval while no idea is recorded or a scene has no real preview of its present version. Scene lengths that follow the voice do not need a new approval.
 
 ## 6. Examples
 
@@ -197,6 +199,8 @@ python3 deliver_qa.py <P>
 | `--find "<structure>"` | finds a structure in every model |
 | `--sign-off <model> --reviewer "Name, role"` | records a clinician's review; `--withdraw <model>` removes it |
 
+`project_init.py --asked visuals,length` records what you chose, and `--user-delegated` that you left the rest to the app. `storyboard_build.py --idea "..."` records an idea later. `--without-previews`, `--accept-fallback` and `asset_fetch.py --accept-licence` are for your explicit yes only.
+
 Add `--json`, `--dry-run` or `--offline` where they apply. The scene fields are in [`references/`](../references/).
 
 ## 8. Questions and problems
@@ -205,18 +209,26 @@ Add `--json`, `--dry-run` or `--offline` where they apply. The scene fields are 
 
 **It says that text or labels do not fit.** The scene has too much on it. Shorten it or split it into two scenes.
 
+**A label has no line.** Its structure is cut away, hidden or out of view, and the storyboard says so. Change the view or the section, or remove the label.
+
+**It refuses a picture because of its licence.** Only public domain, CC0 and CC BY are taken without asking. Choose another picture, or say that you accept the licence; some forbid commercial use or changes.
+
+**It does not read my file.** DICOM, HEIC, PDF, PowerPoint and SVG files must be converted first; the message says to what. Export a DICOM image without patient details.
+
+**The render stopped half way.** Run it again. Finished scenes are kept.
+
 **It says that the model has no such structure.** The message lists the names that the model has. In your own model these are the names of its parts.
 
 **A plain text card appeared, and QA failed.** The engine for that scene is missing or failed. Run `--doctor`, then `--install`. If a card is good enough, render with `--accept-fallback`.
 
 **My model is lying down or facing away.** Ask to turn it (`model_rotation`). The head should be up and the front should face you in the anterior view.
 
-**3D is slow.** Without a graphics card it takes several seconds for each second of video, and Blender takes much longer. Preview first, and use 720p for drafts.
+**3D is slow.** Without a graphics card it takes several seconds for each second of video, and Blender takes much longer. Preview first, and use 720p for drafts. While it runs, it shows how many scenes are ready and about how long the rest will take.
 
 **Subtitles have a wrong word.** Correct it in the storyboard. `build/subtitle_checks.txt` lists doubtful words.
 
 **Why is there no fade at the start and end?** So that clips join cleanly in CapCut. Ask for fades on a scene if you want them.
 
-**Where is my video?** `<P>/output/final.mp4`, with `output/subtitles.srt`, `build/voice.wav`, `clinical_facts.md` and `assets_license.md`.
+**Where is my video?** `<P>/output/final.mp4`, with `output/subtitles.srt`, `build/voice.wav`, `output/credits.md`, `clinical_facts.md` and `assets_license.md`.
 
 **Windows.** Keep the folder path short, for example `C:\skills\med-edu-video-studio`. Installed Chrome or Edge is found automatically.

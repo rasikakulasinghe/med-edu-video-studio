@@ -1,4 +1,4 @@
-# Architecture Guide: `med-edu-video-studio` (`v0.3.0`)
+# Architecture Guide: `med-edu-video-studio` (`v0.4.0`)
 
 For developers who maintain or extend the skill.
 
@@ -57,13 +57,15 @@ evals/                      tests and trigger prompts
 <P>/project.json            settings, stage, gates
 <P>/storyboard.json         the scenes: the one source of the spoken and shown words
 <P>/clinical_facts.md       facts and sources        <P>/assets_license.md   licences
-<P>/brand.json  glossary.json  script.txt  storyboard.md  storyboard_viewer.html
+<P>/brand.json  glossary.json  script.txt  storyboard.md  storyboard_viewer.html  storyboard_sheet_N.jpg
 <P>/assets/  scenes/        registered files, own 3D scripts
-<P>/build/                  previews/, voice_parts/, chunks/, voice.wav, words.json, subtitle_checks.txt, contact sheet
-<P>/output/                 final.mp4, subtitles.srt, subtitles.vtt
+<P>/build/                  previews/, voice_parts/, chunks/, voice.wav, voice_timing.txt, words.json, subtitle_checks.txt, contact sheet
+<P>/output/                 final.mp4, subtitles.srt, subtitles.vtt, credits.md
 ```
 
-`initialized`, `storyboard_ready`, `storyboard_approved`, `rendering`, `rendered`, `mastered`, `qa_passed`. The stage is information for people. Whether a step may run is decided from fingerprints. Files are written to a temporary name and then moved, so that a stopped run leaves no half file.
+`initialized`, `storyboard_ready`, `storyboard_approved`, `rendering`, `rendered`, `mastered`, `qa_passed`. The stage is information for people. Whether a step may run is decided from fingerprints. Files are written to a temporary name and then moved, so that a stopped run leaves no half file. Each scene is recorded as soon as it is finished, so a stopped render continues where it was.
+
+`project.json` → `decisions` says for each setting who decided it: `user`, `delegated` or `default`. The list of settings is `SETTINGS` in `common.py`; those left at `default` are shown as `Not asked` at Gate 2.
 
 ## 5. Fingerprints
 
@@ -72,6 +74,7 @@ All in `common.py`.
 | Fingerprint | Covers | Used by |
 | :--- | :--- | :--- |
 | `scene_content_hash` | every scene field except bookkeeping, the shared video settings, the brand, and the content of the picture, model, its companions and own script | rendering: a scene with the same hash is reused |
+| `scene_preview_hash` | the content that a preview shows | keeps previews of unchanged scenes; Gate 2 refuses a scene without a current one |
 | `scene_approval_hash` | the same content without timing that follows the voice | Gate 2: `approved_scenes` in `project.json` |
 | `narration_fingerprint` | the spoken text of each scene | detects a voice made for older words |
 | `subtitle_fingerprint` | subtitle text, timing and settings | detects old subtitles |
@@ -86,9 +89,9 @@ Exit codes: `0` done, `1` a step or check failed, `2` wrong input or missing pro
 | Script | Contract |
 | :--- | :--- |
 | `project_init.py` | makes the project; `--idea` records Gate 1; refuses to overwrite a project |
-| `asset_fetch.py` | registers files (STL becomes OBJ, companions come along) or fetches open, stock and generated media over HTTPS with size limits; writes the licence log |
+| `asset_fetch.py` | registers files (STL becomes OBJ, companions come along) or fetches open, stock and generated media over HTTPS with size limits; takes only public domain, CC0 and CC BY unless `--accept-licence`; writes the licence log |
 | `clinical_glossary.py` | term list; corrects only letter case; `--spelling` converts British and American forms; lists doubtful words |
-| `storyboard_build.py` | validates, writes the review files, `--approve` records Gate 2 |
+| `storyboard_build.py` | validates, writes the review files and picture sheets, `--approve` records Gate 2; it needs a recorded idea and a real, current preview of each scene |
 | `render_orchestrator.py` | `--preview` stills or full scenes, one engine per scene, several workers for pictures and clips, one browser for all Three.js scenes |
 | `audio_pipeline.py` | recording or voice for each scene; fits scene lengths to the speech; keeps the parts of unchanged scenes |
 | `subtitle_engine.py` | SRT, VTT and ASS from the approved words |
@@ -105,7 +108,7 @@ Safety: paths stay inside the project; IDs and colours are checked against fixed
 
 ### Three.js (`open_mesh_threejs`, `procedural_threejs`)
 
-`render_orchestrator.threejs_job()` lays out the frame with `overlay.py` and passes the picture area, the label boxes and the scale bar. `viewer.mjs` loads the model or organ, fits the camera, draws the section from the camera side, and projects label anchors. A hidden pass with one colour for each part tells whether an anchor is visible (solid line) or covered (dashed line). `render_3d.mjs` streams the frames to FFmpeg. `MED_EDU_GL=gpu` uses the graphics card; otherwise the browser draws in software.
+`render_orchestrator.threejs_job()` lays out the frame with `overlay.py` and passes the picture area, the label boxes and the scale bar. `viewer.mjs` loads the model or organ, fits the camera, draws the section from the camera side, and projects label anchors. A hidden pass with one colour for each part tells whether an anchor is visible (solid line) or covered (dashed line). A label whose structure has no visible or covered pixel gets no pointer and is reported (`unpointed_labels`). `render_3d.mjs` streams the frames to FFmpeg, prints one JSON line per finished scene, goes on after a scene that failed, and stops when its parent stops. `MED_EDU_GL=gpu` uses the graphics card; otherwise the browser draws in software.
 
 Organs are solid shapes described by distance functions (`sdf.mjs`) and turned into surfaces, so that a section shows walls and cavities.
 
@@ -132,7 +135,7 @@ FFmpeg with a frame drawn by `overlay.py`. Pictures are fitted, not cropped, and
 
 ## 9. Quality check
 
-`deliver_qa.py` fails for: a missing or changed approval; a video, voice or subtitle file that is older than its content; text cards that were not accepted; `TODO`, `TBD` or `UNVERIFIED`; wrong codec, size, frame rate, length or pixel shape; silent, cut-off or missing sound; loudness far from the target; missing subtitle files; unreadable text contrast. It warns about smaller things and writes `build/contact_sheet_final.jpg`.
+`deliver_qa.py` fails for: a missing or changed approval; a video, voice or subtitle file that is older than its content; text cards that were not accepted; `TODO`, `TBD` or `UNVERIFIED`; wrong codec, size, frame rate, length or pixel shape; silent, cut-off or missing sound; loudness far from the target; missing subtitle files; unreadable text contrast. It warns about smaller things and writes `build/contact_sheet_final.jpg`, which has every scene. On a pass it writes `output/credits.md`.
 
 ## 10. Extending
 
