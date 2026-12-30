@@ -5,6 +5,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Unified Skill Operation CLI & Fast-Path Parameters (`scripts/skill_ops.py`, `SKILL.md`):** Added cross-platform skill operation flags that bypass Stages 1–6:
+  - **Maintenance & Diagnostics:** `--doctor` (deep codec/libass/engine/Python/font/hardware/disk/API-key diagnostics with OS remediation), `--update` (safe git fast-forward updater with dirty-tree guard, `--force` autostash, conditional `npm install`, and non-git GitHub version check), `--install`, `--version`, `--help`.
+  - **Project Lifecycle:** `--status <P>` (token-efficient stage/gate/scene-freshness dashboard), `--resume <P>` (Gate-2-enforced checkpoint continuation through QA), `--clean <P>` (safe intermediate build cleaner preserving assets, scripts & output), `--qa <P>` (pre-render structural/WCAG/clinical audit + `deliver_qa.py` wrapper).
+  - **Verification & Catalogs:** `--test` (`--live-engines`), `--brands`, `--glossaries` (`--specialty`), `--presets`.
+  - **Composable Modifiers & Offline Guard:** `--json`, `--dry-run`, `--offline` (propagating `MED_EDU_OFFLINE=1` enforced by `asset_fetch.py` and `audio_pipeline.py`), `--force`, `--all`.
+
 ### Fixed
 - **Windows Subprocess Resolution (`scripts/render_orchestrator.py`):** Resolved `npx`/`npx.cmd`, `node`/`node.exe`, and `blender`/`blender.exe` paths via `which_any()` before passing them to `subprocess.run()`, fixing `FileNotFoundError: [WinError 2]` during Remotion bundling/rendering and 3D dispatch on Windows.
 - **Three.js ES Module Import Map (`engine/threejs-anatomy/anatomy_viewer.html`):** Added an inline `<script type="importmap">` mapping `"three"` and `"three/addons/"` to local `node_modules/three/` paths so `GLTFLoader` resolves bare module specifiers cleanly without external CDN access.

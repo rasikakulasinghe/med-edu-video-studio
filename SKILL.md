@@ -16,6 +16,21 @@ Pipeline: **Preflight → Intake → Ideas *(Gate 1)* → Text + Image Storyboar
 
 `<skill>` = this skill directory; `<P>` = separate project workspace (`<workdir>/<slug>/`, **never** inside `<skill>`).
 
+## Skill Operations (Fast-Path — Bypass Stages 1–6)
+
+If the user invokes the skill with an operation parameter (e.g. `--doctor`, `--update`, `--status <P>`), run `python3 <skill>/scripts/skill_ops.py ...` directly and report the result without entering Stage 1–2 intake/ideas:
+
+| Flag | Action |
+| :--- | :--- |
+| `--doctor` / `--install` / `--version` | Deep env/codec/engine/HW diagnostics; install Node engines; show version & git provenance |
+| `--update [--dry-run] [--force]` | Safely check/pull skill updates from GitHub and refresh `node_modules` if `package.json` changed |
+| `--status <P>` / `--resume <P>` | Token-efficient project dashboard; resume Gate-2-approved project from checkpoint through QA |
+| `--clean <P> [--all] [--dry-run]` / `--qa <P>` | Clear rebuildable `build/` intermediates (preserves `assets/` & `output/`); run structural + `deliver_qa.py` audit |
+| `--test [--live-engines]` | Run `evals/workflow_smoke_test.py` end-to-end verification |
+| `--brands` / `--glossaries [--specialty S]` / `--presets` | List WCAG-checked Brand Kits, specialty glossaries, visual modes, 3D engines & 8 organ presets |
+
+Composable modifiers: `--json` (machine-readable output), `--dry-run` (preview without changes), `--offline` (disable network/cloud APIs via `MED_EDU_OFFLINE=1`).
+
 ## Non-Negotiable Rules
 
 1. **Two Hard Stop Gates — Never Skip:**
@@ -44,8 +59,8 @@ Pipeline: **Preflight → Intake → Ideas *(Gate 1)* → Text + Image Storyboar
 
 ## Stage 0 · Preflight
 
-- Check tools & GPU/CPU once per machine: `bash <skill>/scripts/setup.sh --check` (Windows: `powershell -ExecutionPolicy Bypass -File <skill>\scripts\setup.ps1 -Check`). Warn before long (>3 min) CPU/Blender renders.
-- List brand kits if needed: `python3 <skill>/scripts/brand_kit.py list` (presets: `clinical-dark-studio`, `academic-journal-light`, `surgical-high-contrast`; manage via `new | preview | apply`).
+- Check tools & GPU/CPU once per machine: `python3 <skill>/scripts/skill_ops.py --doctor` (or `bash <skill>/scripts/setup.sh --check` / `setup.ps1 -Check`). Warn before long (>3 min) CPU/Blender renders.
+- List brand kits if needed: `python3 <skill>/scripts/skill_ops.py --brands` (presets: `clinical-dark-studio`, `academic-journal-light`, `surgical-high-contrast`; manage via `brand_kit.py new | preview | apply`).
 
 ## Stage 1 · Flexible Intake & Init
 

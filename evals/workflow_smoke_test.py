@@ -495,13 +495,113 @@ def main() -> int:
             assert expected_var in res.stderr, f"Expected {expected_var} in stderr, got: {res.stderr}"
         print("[PASS] Pixabay, Runway, and Kling CLI provider wiring verified.")
 
-        # 7. Optional live engine checks (Remotion, Three.js, Blender)
+        # 7. Test Case F: Unified skill_ops.py parameters & MED_EDU_OFFLINE enforcement
+        test_skill_ops_cli(tmp_root, proj_d)
+
+        # 8. Optional live engine checks (Remotion, Three.js, Blender)
         test_optional_live_engines(tmp_root, require_live=args.require_live_engines)
 
         print("\nALL SMOKE TESTS PASSED SUCCESSFULLY!")
         return 0
     finally:
         shutil.rmtree(tmp_root, ignore_errors=True)
+
+
+def test_skill_ops_cli(tmp_root: Path, rendered_project: Path) -> None:
+    """Verify skill_ops.py (--doctor, --update, --install, --version, --status, --resume, --clean, --qa, --brands, --glossaries, --presets, --offline)."""
+    ops = str(SCRIPTS / "skill_ops.py")
+
+    # --version --json
+    ver_res = run([sys.executable, ops, "--version", "--json"])
+    ver_data = json.loads(ver_res.stdout)
+    assert ver_data["operation"] == "version" and ver_data["version"]
+
+    # --doctor --json (ffmpeg/ffprobe/PIL present in smoke test environment)
+    doc_res = run([sys.executable, ops, "--doctor", "--json", "--offline"])
+    doc_data = json.loads(doc_res.stdout)
+    assert doc_data["operation"] == "doctor" and doc_data["core"]["ffmpeg"]["ok"] and doc_data["offline"] is True
+
+    # --brands / --glossaries / --presets --json
+    brands_data = json.loads(run([sys.executable, ops, "--brands", "--json"]).stdout)
+    assert brands_data["count"] >= 3
+    gloss_data = json.loads(run([sys.executable, ops, "--glossaries", "--specialty", "cardiology", "--json"]).stdout)
+    assert gloss_data["resolved"]["specialty"] == "cardiology" and gloss_data["resolved"]["total_unique_terms"] >= 50
+    presets_data = json.loads(run([sys.executable, ops, "--presets", "--json"]).stdout)
+    assert len(presets_data["visual_modes"]) == 4 and len(presets_data["3d_procedural_organ_presets"]) == 8
+
+    # --update --offline must fail cleanly without network call
+    upd_off = run([sys.executable, ops, "--update", "--offline", "--json"], expect_ok=False)
+    assert upd_off.returncode == 2 and json.loads(upd_off.stdout)["status"] == "blocked_offline"
+
+    # --install --dry-run --json
+    inst_data = json.loads(run([sys.executable, ops, "--install", "--dry-run", "--json"]).stdout)
+    assert inst_data["dry_run"] is True
+
+    # --status & --qa on rendered project
+    st_data = json.loads(run([sys.executable, ops, "--status", str(rendered_project), "--json"]).stdout)
+    assert st_data["gates"]["storyboard_approved"] is True
+    assert st_data["scene_counts"]["rendered_fresh"] == st_data["scene_total"]
+    assert st_data["artifacts"]["final_mp4"] is True
+
+    qa_data = json.loads(run([sys.executable, ops, "--qa", str(rendered_project), "--json"]).stdout)
+    assert qa_data["deliver_qa_ran"] is True and qa_data["status"] in {"PASS", "PASS_WITH_WARNINGS"}
+
+    # --resume must stay BLOCKED on unapproved project (Gate 2 integrity)
+    unapproved = tmp_root / "unapproved-ops-test"
+    run([
+        sys.executable, str(SCRIPTS / "project_init.py"), str(unapproved),
+        "--title", "Gate 2 Guard Test", "--mode", "motion_graphic",
+        "--sound", "silent", "--subtitles", "off",
+    ])
+    res_blocked = run([sys.executable, ops, "--resume", str(unapproved), "--json"], expect_ok=False)
+    assert res_blocked.returncode == 3 and json.loads(res_blocked.stdout)["status"] == "blocked_gate_2"
+
+    # --clean refuses non-project directory
+    non_proj = tmp_root / "not-a-project"
+    non_proj.mkdir(parents=True, exist_ok=True)
+    res_refuse = run([sys.executable, ops, "--clean", str(non_proj), "--json"], expect_ok=False)
+    assert res_refuse.returncode == 2
+
+    # --clean --dry-run preserves chunks; real --clean removes chunks but preserves output/final.mp4
+    dry_clean = json.loads(run([sys.executable, ops, "--clean", str(rendered_project), "--dry-run", "--json"]).stdout)
+    assert dry_clean["files_count"] >= 1 and (rendered_project / "build" / "chunks" / "S01.mp4").exists()
+
+    real_clean = json.loads(run([sys.executable, ops, "--clean", str(rendered_project), "--json"]).stdout)
+    assert real_clean["files_count"] >= 1
+    assert not (rendered_project / "build" / "chunks" / "S01.mp4").exists()
+    assert (rendered_project / "output" / "final.mp4").exists()
+
+    # --resume --offline rebuilds cleaned chunks and passes QA cleanly
+    resume_plan = json.loads(run([sys.executable, ops, "--resume", str(rendered_project), "--dry-run", "--json"]).stdout)
+    step_names = [s["step"] for s in resume_plan["planned_steps"]]
+    assert "render" in step_names and "qa" in step_names
+    resume_ok = json.loads(run([sys.executable, ops, "--resume", str(rendered_project), "--offline", "--json"]).stdout)
+    assert resume_ok["status"] == "complete"
+    assert (rendered_project / "build" / "chunks" / "S01.mp4").exists()
+
+    # MED_EDU_OFFLINE=1 guard in asset_fetch.py & audio_pipeline.py
+    off_env = {**os.environ, "MED_EDU_OFFLINE": "1"}
+    af_off = run(
+        [sys.executable, str(SCRIPTS / "asset_fetch.py"), str(rendered_project), "--source", "openi", "--query", "heart"],
+        expect_ok=False,
+        env=off_env,
+    )
+    assert "offline mode" in af_off.stderr.lower()
+
+    tts_proj = tmp_root / "offline-tts-test"
+    run([
+        sys.executable, str(SCRIPTS / "project_init.py"), str(tts_proj),
+        "--title", "Offline TTS Test", "--mode", "motion_graphic",
+        "--sound", "narration_only", "--subtitles", "off",
+    ])
+    (tts_proj / "script.txt").write_text("Test clinical narration.\n", encoding="utf-8")
+    ap_off = run(
+        [sys.executable, str(SCRIPTS / "audio_pipeline.py"), str(tts_proj), "--tts", "gemini"],
+        expect_ok=False,
+        env=off_env,
+    )
+    assert "offline mode" in ap_off.stderr.lower()
+    print("[PASS] skill_ops.py CLI parameters & MED_EDU_OFFLINE enforcement verified.")
 
 
 if __name__ == "__main__":

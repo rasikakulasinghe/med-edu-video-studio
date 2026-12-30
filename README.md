@@ -7,10 +7,11 @@ An Antigravity / Open Agent Skill for producing accurate, publication-grade medi
 - **[User Guide (`docs/USER_GUIDE.md`)](./docs/USER_GUIDE.md)** — Complete setup instructions (macOS, Linux, Windows), optional API/engine configuration, interactive workflow walkthrough, and 5 postgraduate medical examples.
 - **[Developer Architecture Guide (`docs/ARCHITECTURE.md`)](./docs/ARCHITECTURE.md)** — System architecture, token-hygiene budget, `content_hash` / `rendered_hash` caching internals, module contracts, 2-pass FFmpeg DSP graphs, and extension guides.
 - **[Changelog & Release Notes (`CHANGELOG.md`)](./CHANGELOG.md)** — Full versioned release history (`v0.2.0`, `v0.1.0`).
-- **[Agent Runbook (`SKILL.md`)](./SKILL.md)** — Compact progressive-disclosure entrypoint (~107 lines) loaded by Antigravity and compatible Agent Skills runtimes.
+- **[Agent Runbook (`SKILL.md`)](./SKILL.md)** — Compact progressive-disclosure entrypoint (~122 lines) with fast-path skill operation dispatch loaded by Antigravity and compatible Agent Skills runtimes.
 
 ## Key Capabilities
 
+- **Fast-Path Skill Operations (`scripts/skill_ops.py`):** Cross-platform CLI and chat flags (`--doctor`, `--update`, `--install`, `--version`, `--status`, `--resume`, `--clean`, `--qa`, `--test`, `--brands`, `--glossaries`, `--presets`) with composable `--json`, `--dry-run`, and `--offline` (`MED_EDU_OFFLINE=1`) modifiers.
 - **Flexible Intake:** Start with script + audio, script only, audio only, or a bare clinical topic + target duration (`30 s` to `15+ min`, `16:9` or `9:16`, `24`/`30`/`60 fps`).
 - **4 Specialized Visual Modes** *(single mode locked per video)*:
   1. **Motion Graphic** — Bundle-once Remotion v4 (React/TypeScript) clinical pathways, PK/PD curves, diagnostic algorithms, and light/dark theme-aware callouts, with TrueType Pillow + FFmpeg fallback.
@@ -33,21 +34,32 @@ Install into your Antigravity skills directory:
 - **Global scope:** `~/.gemini/skills/med-edu-video-studio/` (or `~/.gemini/config/skills/med-edu-video-studio/`)
 - **Workspace scope:** `<repo>/.agents/skills/med-edu-video-studio/`
 
-Run the cross-platform preflight check:
+Run the cross-platform skill diagnostics (`--doctor`), self-updater (`--update`), or engine installer (`--install`):
 ```bash
-# macOS / Linux
-bash scripts/setup.sh --check
+# Deep diagnostics (codecs, engines, Python modules, fonts, hardware, API keys)
+python3 scripts/skill_ops.py --doctor
 
-# Windows PowerShell
-powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -Check
-```
+# Check or apply skill updates from GitHub
+python3 scripts/skill_ops.py --update --dry-run
+python3 scripts/skill_ops.py --update
 
-Run the automated end-to-end smoke & regression suite:
-```bash
-python3 evals/workflow_smoke_test.py
+# Install/repair optional Node engines (Remotion + Three.js)
+python3 scripts/skill_ops.py --install
+
+# Project lifecycle & catalog shortcuts
+python3 scripts/skill_ops.py --status <project_dir>
+python3 scripts/skill_ops.py --resume <project_dir>
+python3 scripts/skill_ops.py --clean <project_dir> --dry-run
+python3 scripts/skill_ops.py --qa <project_dir>
+python3 scripts/skill_ops.py --brands | --glossaries | --presets | --version
+
+# Run the automated end-to-end smoke & regression suite
+python3 scripts/skill_ops.py --test
 # Or require live Remotion + Three.js + Blender runtimes:
-python3 evals/workflow_smoke_test.py --require-live-engines
+python3 scripts/skill_ops.py --test --live-engines
 ```
+
+All `skill_ops.py` inspection commands support `--json`, mutating commands support `--dry-run`, and `--offline` enforces 100% local mode (`MED_EDU_OFFLINE=1`). Shell wrappers (`bash scripts/setup.sh --check` and `powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -Check`) also remain available.
 
 ## Optional API Keys (Environment Variables Only)
 

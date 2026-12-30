@@ -6,7 +6,9 @@
     "I have a pharmacology script on SGLT2 inhibitors for internal medicine residents. Make a silent 90-second 16:9 motion graphic video with burned-in subtitles, show me ideas and a storyboard first.",
     "Build a 9:16 vertical surgical anatomy explainer of the triangle of Calot using Blender/Three.js 3D anatomy and soft SRT captions.",
     "Turn these de-identified axial CT chest images and my 2-minute audio narration into a postgraduate radiology teaching video.",
-    "Assemble a clinical B-roll medical lecture video on sepsis resuscitation bundles with subtle background sound and medical citations."
+    "Assemble a clinical B-roll medical lecture video on sepsis resuscitation bundles with subtle background sound and medical citations.",
+    "Run med-edu-video-studio --doctor to check my FFmpeg, Three.js, and Blender readiness.",
+    "Run med-edu-video-studio --update to pull the latest skill improvements."
   ],
   "negative_triggers": [
     "Edit my Python FastAPI backend to fix a PostgreSQL connection leak.",

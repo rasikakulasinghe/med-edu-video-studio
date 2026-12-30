@@ -302,6 +302,13 @@ def main() -> int:
             project["audio"]["tts_provider"] = "user_upload"
             project["intake"]["has_audio"] = True
         elif args.tts:
+            if args.tts in {"gemini", "elevenlabs"} and os.environ.get("MED_EDU_OFFLINE", "").strip().lower() in {"1", "true", "yes"}:
+                print(
+                    f"ERROR: Cloud TTS provider '{args.tts}' is disabled in offline mode (MED_EDU_OFFLINE=1). "
+                    "Use --audio <file>, --tts kokoro, or --estimate-only.",
+                    file=sys.stderr,
+                )
+                return 2
             if not script_text:
                 print("ERROR: script.txt is empty; cannot synthesize TTS.", file=sys.stderr)
                 return 2

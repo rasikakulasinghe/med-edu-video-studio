@@ -380,6 +380,14 @@ def main() -> int:
         print(f"Stage via: asset_fetch.py {project_dir} --source register --kind meshes --file <model.glb>")
         return 0
 
+    if os.environ.get("MED_EDU_OFFLINE", "").strip().lower() in {"1", "true", "yes"}:
+        print(
+            f"ERROR: Remote asset source '{args.source}' is disabled in offline mode (MED_EDU_OFFLINE=1). "
+            "Use --source register for local files.",
+            file=sys.stderr,
+        )
+        return 2
+
     if not args.query.strip():
         print("ERROR: --query is required for repository search or AI generation.", file=sys.stderr)
         return 2

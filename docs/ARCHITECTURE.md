@@ -37,8 +37,9 @@ This document is the technical reference for developers maintaining, debugging, 
 ```mermaid
 flowchart TB
     subgraph AgentLayer["Layer 1: Agent Orchestration (Progressive Disclosure)"]
-        SKILL["SKILL.md (~107 lines, token-hygiene rules)"]
+        SKILL["SKILL.md (~122 lines, fast-path ops + token-hygiene rules)"]
         REFS["references/*.md (loaded once on demand by Stage/Mode)"]
+        OPS["skill_ops.py (--doctor, --update, --install, --status, --resume, --clean, --qa, --test, catalogs)"]
     end
 
     subgraph StateLayer["Layer 2: Deterministic State & Clinical Spine (scripts/)"]
@@ -64,6 +65,7 @@ flowchart TB
         QA["deliver_qa.py (Resolution, FPS, Duration, LUFS, WCAG, Markers, Contact Sheet)"]
     end
 
+    SKILL --> OPS
     SKILL --> REFS
     SKILL --> INIT & GLOSS & BRAND & AUDIO & ASSET & SB
     SB -- "Gate 2 Approved" --> ORCH
@@ -77,7 +79,7 @@ flowchart TB
 
 ```text
 med-edu-video-studio/
-├── SKILL.md                          # Primary compact agent entrypoint (~107 lines)
+├── SKILL.md                          # Primary compact agent entrypoint (~122 lines)
 ├── README.md                         # Human quickstart & documentation index
 ├── VERSION                           # SemVer release tag ("0.2.0")
 ├── CHANGELOG.md                      # Versioned release notes
@@ -97,6 +99,7 @@ med-edu-video-studio/
 │   └── render_and_qa_gate.md
 ├── scripts/                          # Stateless CLI tools operating on <project_dir>
 │   ├── common.py                     # Atomic I/O, scene hash, WCAG 2.2 math, TTF loader, FFmpeg escapers
+│   ├── skill_ops.py                  # Unified skill ops CLI (--doctor, --update, --install, --status, --resume, --clean, --qa, --test, --brands, --glossaries, --presets)
 │   ├── setup.sh / setup.ps1          # Cross-platform compact preflight & npm engine installer
 │   ├── project_init.py               # Workspace & project.json bootstrapper
 │   ├── brand_kit.py                  # Brand preset CRUD, hex validation, WCAG audit, TTF PNG preview
@@ -119,7 +122,7 @@ med-edu-video-studio/
 │   └── glossaries/*.json             # 6 pluggable medical specialty glossaries
 └── evals/
     ├── trigger_evals.json            # Skill activation positive/negative test prompts
-    └── workflow_smoke_test.py        # Automated 4-mode + safety/cache/escaping regression test suite
+    └── workflow_smoke_test.py        # Automated 4-mode + skill_ops + safety/cache/escaping regression test suite
 ```
 
 ---
@@ -128,9 +131,9 @@ med-edu-video-studio/
 
 Following the Antigravity customization spec and `anthropics/skills` best practices:
 - **Lean Always-Loaded Metadata:** `SKILL.md`'s YAML frontmatter `description` stays compact (~429 chars) to minimize ambient system-prompt overhead across unrelated conversations, while retaining all clinical/medical trigger keywords validated by `evals/trigger_evals.json`.
-- **Lean Runbook (`SKILL.md` ~107 lines / ~8 KB):** States non-negotiable guardrails, the 6-stage CLI sequence, and a single on-demand reference table without duplicating reference tables or repeating commands.
+- **Lean Runbook (`SKILL.md` ~122 lines) with Fast-Path Ops:** States a fast-path `skill_ops.py` dispatch table (bypassing Stages 1–6 for `--doctor`, `--update`, `--status`, etc.), non-negotiable guardrails, the 6-stage CLI sequence, and a single on-demand reference table without duplicating reference content.
 - **Mutually Exclusive Mode Playbooks:** Because each video locks a single visual mode, the agent loads only 1 of the 4 `references/mode_*.md` files per project.
-- **Explicit Context Protection (`Rule 6: Token Hygiene`):** Agents are instructed never to read base64-heavy `storyboard_viewer.html`, `build/words.json`, or `glossary.json` into LLM context — inspecting `storyboard.md` and `build/contact_sheet_final.jpg` instead.
+- **Explicit Context Protection (`Rule 6: Token Hygiene`):** Agents are instructed never to read base64-heavy `storyboard_viewer.html`, `build/words.json`, or `glossary.json` into LLM context — inspecting `storyboard.md`, `skill_ops.py --status <P>`, and `build/contact_sheet_final.jpg` instead.
 - **Compact Artifacts & Tool Output:** `storyboard_build.py` compresses embedded viewer previews to `768px` JPEGs (`q=82`, reducing HTML size 20–50×), `setup.sh` prints a compact summary, and `render_orchestrator.py` rolls skipped scenes into one summary line.
 
 ---
@@ -197,6 +200,7 @@ stateDiagram-v2
 | Script | Primary Responsibility | Key Inputs | Key Outputs | Non-Zero Exit Codes |
 | :--- | :--- | :--- | :--- | :--- |
 | `scripts/common.py` | Atomic PID-safe JSON I/O, `scene_content_hash(scene, project, project_dir)`, WCAG 2.2 `contrast_ratio`, hex validation, cached `load_ttf_font`, FFmpeg path escapers, `detect_hardware`, `validate_project_basic` | Library module | N/A | N/A |
+| `scripts/skill_ops.py` | Fast-path skill operations CLI: `--doctor`, `--update`, `--install`, `--version`, `--status`, `--resume`, `--clean`, `--qa`, `--test`, `--brands`, `--glossaries`, `--presets` + `--json`/`--dry-run`/`--offline`/`--force`/`--all` | Skill flags / `<P>` | Diagnostics, updates, project dashboard/cleanup/QA | `3` blocked by Gate 2 (`--resume`); `2` invalid/offline/dirty block; `1` doctor/QA/update error |
 | `scripts/project_init.py` | Validates duration/brand/files, creates workspace dirs, `project.json`, `brand.json`, `clinical_facts.md`, `assets_license.md` (with `SameFileError` guard) | CLI flags (`--title`, `--mode`, `--aspect`, `--sound`, `--subtitles`, etc.) | Initialized `<P>/` | `2` invalid flags/missing files; `1` schema error |
 | `scripts/brand_kit.py` | `list`, `new` (validates hex & logo), `preview` (TrueType + optional logo PNG), `apply` for built-in & user kits | Kit ID / hex colors / logo | Custom JSON or PNG preview | `2` missing kit / invalid hex or logo |
 | `scripts/clinical_glossary.py` | `build` (`core_clinical` + specialty pack + regex candidates), `correct` (exact acronym casing `>=3` chars + polarity/inflection-guarded memoized fuzzy match `>=7` chars), `audit` | `script.txt`, `clinical_facts.md` | `glossary.json` | `1` audit warnings; `2` missing glossary |
@@ -281,14 +285,14 @@ Example: adding a `dicom_slice_scroll` mode for scrolling volumetric CT/MRI stac
    - Add a smoke test case in `evals/workflow_smoke_test.py`.
 
 ### B. Adding a New 3D Engine or Custom Anatomical Preset
-1. **New Procedural Organ Preset:** Add a `build<Organ>Preset()` function to `PROCEDURAL_PRESETS` in `engine/threejs-anatomy/anatomy_viewer.html`, add keyword inference in `inferAnatomyPreset()` (`engine/threejs-anatomy/render_3d.mjs`), and add the preset name to `anatomy_preset.enum` in `templates/project_schema.json`.
-2. **New 3D Engine:** Add the engine ID to `video.engines_3d.items.enum` (`templates/project_schema.json`) and `allowed` (`scripts/project_init.py`), add a dispatch branch in `try_3d_scene()` (`scripts/render_orchestrator.py`), and document hardware cost in `references/mode_3d_anatomy.md`.
+1. **New Procedural Organ Preset:** Add a `build<Organ>Preset()` function to `PROCEDURAL_PRESETS` in `engine/threejs-anatomy/anatomy_viewer.html`, add keyword inference in `inferAnatomyPreset()` (`engine/threejs-anatomy/render_3d.mjs`), add the preset name to `anatomy_preset.enum` in `templates/project_schema.json`, and register it in `STUDIO_PRESETS` inside `scripts/skill_ops.py`.
+2. **New 3D Engine:** Add the engine ID to `video.engines_3d.items.enum` (`templates/project_schema.json`), `allowed` (`scripts/project_init.py`), and `STUDIO_PRESETS` (`scripts/skill_ops.py`), add a dispatch branch in `try_3d_scene()` (`scripts/render_orchestrator.py`), and document hardware cost in `references/mode_3d_anatomy.md`.
 
 ### C. Adding a New TTS Provider or AI Media API
 1. **New TTS Provider:**
-   - Add provider name to `audio.tts_provider.enum` (`templates/project_schema.json`), `--tts` choices in `scripts/project_init.py` and `scripts/audio_pipeline.py`.
-   - Implement an `if provider == "<name>":` block inside `synthesize_tts()` in `scripts/audio_pipeline.py` using `chunk_text_for_tts()` + `concat_wavs()`, reading keys strictly from `os.environ` (via headers, not URL query params), and outputting 48 kHz mono `out_wav`.
-   - Add the env var to `scripts/setup.sh` and `scripts/setup.ps1`.
+   - Add provider name to `audio.tts_provider.enum` (`templates/project_schema.json`), `--tts` choices in `scripts/project_init.py` and `scripts/audio_pipeline.py`, and `STUDIO_PRESETS` in `scripts/skill_ops.py`.
+   - Implement an `if provider == "<name>":` block inside `synthesize_tts()` in `scripts/audio_pipeline.py` using `chunk_text_for_tts()` + `concat_wavs()`, reading keys strictly from `os.environ` (via headers, not URL query params), honoring `MED_EDU_OFFLINE=1`, and outputting 48 kHz mono `out_wav`.
+   - Add the env var to `API_KEY_VARS` in `scripts/skill_ops.py` as well as `scripts/setup.sh` and `scripts/setup.ps1`.
 2. **New Stock / AI Video Provider:**
    - Add a `search_<provider>()` / `generate_<provider>()` helper in `scripts/asset_fetch.py` using `download_url()` (streaming atomic write) and `append_license_log(...)`, and add it to `--source` choices.
 
@@ -298,7 +302,7 @@ Example: adding a `dicom_slice_scroll` mode for scrolling volumetric CT/MRI stac
   2. Optionally map composite specialties inside `SPECIALTY_MAP` in `scripts/clinical_glossary.py`.
 - **New Built-In Brand Kit (zero code changes):**
   1. Add `templates/brands/<kit-id>.json` matching existing preset keys.
-  2. Verify contrast via `python3 scripts/brand_kit.py list` and `brand_kit.py preview <kit-id>`.
+  2. Verify contrast via `python3 scripts/skill_ops.py --brands` and `brand_kit.py preview <kit-id>`.
 
 ### E. Extending Automated QA & Trigger Evals
 - Add new checks inside `scripts/deliver_qa.py` by appending strings to `warnings` or `failures`.
@@ -310,17 +314,17 @@ Example: adding a `dicom_slice_scroll` mode for scrolling volumetric CT/MRI stac
 
 Before bumping `VERSION` and tagging a new release (`v0.x.y`):
 
-1. Run cross-platform preflight and syntax checks:
+1. Run cross-platform diagnostics and syntax checks:
    ```bash
-   bash scripts/setup.sh --check
+   python3 scripts/skill_ops.py --doctor
    python3 -m py_compile scripts/*.py engine/blender-anatomy/render_anatomy.py evals/workflow_smoke_test.py
    node --check engine/threejs-anatomy/render_3d.mjs
    ```
-2. Run the end-to-end automated smoke & regression suite (verifies Gate 2 enforcement, `--preview`, `rendered_hash` cache invalidation, clinical glossary polarity safety, subtitle monotonicity, HTML/`</script>` escaping, special-character paths, silent & 2-pass `-14 LUFS` narrated renders across all 4 modes, and provider wiring):
+2. Run the end-to-end automated smoke & regression suite (verifies Gate 2 enforcement, `--preview`, `rendered_hash` cache invalidation, clinical glossary polarity safety, subtitle monotonicity, HTML/`</script>` escaping, special-character paths, silent & 2-pass `-14 LUFS` narrated renders across all 4 modes, provider wiring, and `skill_ops.py` + `MED_EDU_OFFLINE` guards):
    ```bash
-   python3 evals/workflow_smoke_test.py
+   python3 scripts/skill_ops.py --test
    # Optional: require live Remotion + Three.js + Blender runtimes
-   python3 evals/workflow_smoke_test.py --require-live-engines
+   python3 scripts/skill_ops.py --test --live-engines
    ```
 3. Verify `SKILL.md` remains concise (< 200 lines) and frontmatter `metadata.version` matches `VERSION`, `CHANGELOG.md`, `README.md`, `docs/*.md`, and engine `package.json` files.
 4. Ensure no `__pycache__/`, `node_modules/`, temporary project workspaces, or API keys are committed.

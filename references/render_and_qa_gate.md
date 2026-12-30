@@ -4,8 +4,8 @@
 
 Each scene tracks `content_hash` and `rendered_hash` (16-char SHA-256 over visual directive, chapter, duration, callouts, `brand.json`, `asset_path` mtime/size, resolution, fps, and mode).
 
-- **Crash resumability:** `render_orchestrator.py` renders `build/chunks/S01.mp4`, `S02.mp4`, … and persists state after each scene. Re-running skips unchanged rendered chunks automatically.
-- **Post-render edit:** Update affected scene(s) in `storyboard.json`, then run:
+- **Crash resumability & shortcuts:** `render_orchestrator.py` renders `build/chunks/S01.mp4`, `S02.mp4`, … and persists state after each scene. Re-running skips unchanged rendered chunks automatically. Use `skill_ops.py --status <P>` to inspect scene freshness, `--resume <P>` to continue an approved project through QA, or `--clean <P>` to reclaim intermediate `build/` space.
+- **Post-render edit:** Update affected scene(s) in `storyboard.json`, then run `python3 <skill>/scripts/skill_ops.py --resume <P>` (or invoke stages manually):
   ```bash
   python3 <skill>/scripts/render_orchestrator.py <P> --scenes S04
   python3 <skill>/scripts/subtitle_engine.py <P>

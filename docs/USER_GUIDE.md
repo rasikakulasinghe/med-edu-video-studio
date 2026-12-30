@@ -76,35 +76,48 @@ Clone or copy `med-edu-video-studio/` into one of Antigravity's discovered skill
   git clone https://github.com/rasikakulasinghe/med-edu-video-studio.git <your-project>/.agents/skills/med-edu-video-studio
   ```
 
-### 2.3 Running the Preflight Check
+### 2.3 Running Diagnostics (`--doctor`) & Keeping Updated (`--update`)
 
-Verify your environment and hardware acceleration mode:
+Verify your environment, FFmpeg codecs (`libx264`, `aac`, `libass`), render engines, fonts, disk space, and hardware acceleration mode on any OS (macOS, Linux, or Windows):
 
 ```bash
-# macOS / Linux
-bash ~/.gemini/skills/med-edu-video-studio/scripts/setup.sh --check
+# Deep cross-platform diagnostics (recommended)
+python3 ~/.gemini/skills/med-edu-video-studio/scripts/skill_ops.py --doctor
+
+# Check for or apply updates from GitHub
+python3 ~/.gemini/skills/med-edu-video-studio/scripts/skill_ops.py --update --dry-run
+python3 ~/.gemini/skills/med-edu-video-studio/scripts/skill_ops.py --update
 ```
 
-```powershell
-# Windows PowerShell
-powershell -ExecutionPolicy Bypass -File "$HOME\.gemini\skills\med-edu-video-studio\scripts\setup.ps1" -Check
-```
+Legacy shell wrappers also remain available:
+- **macOS / Linux:** `bash ~/.gemini/skills/med-edu-video-studio/scripts/setup.sh --check`
+- **Windows PowerShell:** `powershell -ExecutionPolicy Bypass -File "$HOME\.gemini\skills\med-edu-video-studio\scripts\setup.ps1" -Check`
 
-Example healthy output:
+Example healthy `--doctor` output:
 ```text
-=== med-edu-video-studio Preflight (Linux/x86_64) ===
-Skill: /home/user/.gemini/skills/med-edu-video-studio
-  [OK]      python3          -> /usr/bin/python3
-  [OK]      ffmpeg           -> /usr/bin/ffmpeg
-  [OK]      ffprobe          -> /usr/bin/ffprobe
-  [OK]      node             -> /usr/bin/node
-  [OK]      npm              -> /usr/bin/npm
-  [OK]      chrome/chromium  -> /usr/bin/google-chrome
-  [MISSING] blender (3D)     (optional: blender_bpy)
-Python : PIL=OK, faster_whisper=absent, whisper=absent, kokoro=absent
-HW     : 4 cores | CPU fallback (REMOTION_GL=swangle, SwiftShader, Cycles-CPU)
-APIKey : none set (100% local free mode)
-Preflight OK.
+=== med-edu-video-studio Doctor (v0.2.0 | Linux/x86_64) ===
+Skill Root : /home/user/.gemini/skills/med-edu-video-studio (git: main@860e421)
+
+Core Dependencies (Required):
+  [OK     ] python3          -> 3.12.16 (/usr/bin/python3)
+  [OK     ] ffmpeg           -> /usr/bin/ffmpeg [libx264=OK, aac=OK, libass=OK]
+  [OK     ] ffprobe          -> /usr/bin/ffprobe
+  [OK     ] Pillow (PIL)     -> installed
+
+Optional Render Engines & Tools:
+  [OK     ] node             -> v22.23.5 (/usr/bin/node)
+  [OK     ] npm / npx        -> /usr/bin/npm
+  [OK     ] chrome/edge      -> /usr/bin/google-chrome
+  [ABSENT ] blender (3D)     -> not found
+  [READY  ] remotion engine  -> engine/remotion-template/node_modules
+  [READY  ] three.js engine  -> three=OK, playwright=OK
+
+Hardware & Environment:
+  Compute : 4 cores | CPU fallback (REMOTION_GL=swangle, SwiftShader, Cycles-CPU)
+  Disk    : 84.8 GB free
+  API Keys: none set (100% local free mode)
+
+Doctor Result: OK
 ```
 
 ---
@@ -116,9 +129,11 @@ Core local rendering works out of the box with **zero paid API keys** and zero N
 ### 3.1 Optional Rendering Engines
 - **Remotion & Three.js Node dependencies** (unlocks React motion graphics with bundle-once speed & headless WebGL 3D anatomy with 8 built-in organ presets + open `.glb`/`.gltf` meshes):
   ```bash
-  bash scripts/setup.sh --install
-  # Windows:
-  powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -Install
+  # Cross-platform (macOS, Linux, Windows)
+  python3 scripts/skill_ops.py --install
+  # Or via shell wrappers:
+  # bash scripts/setup.sh --install
+  # powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -Install
   ```
 - **Blender 3.x / 4.x / 5.x CLI** (unlocks `blender_bpy` photorealistic CGI 3D anatomy with automatic headless Cycles-CPU fallback and imported mesh auto-scaling):
   - Ubuntu: `sudo apt install blender` or download from [blender.org](https://www.blender.org/download/)
@@ -278,6 +293,32 @@ python3 <skill>/scripts/brand_kit.py apply colombo-surgery-grand-rounds ./my-vid
 
 ## 7. Direct CLI Usage Reference
 
+### 7.1 Skill Operation Parameters (`scripts/skill_ops.py`)
+
+You can invoke these operational flags directly in chat (e.g. `/med-edu-video-studio --doctor`) or from the terminal to bypass Stages 1–6:
+
+```bash
+# Maintenance & Diagnostics
+python3 <skill>/scripts/skill_ops.py --doctor [--json] [--offline]
+python3 <skill>/scripts/skill_ops.py --update [--dry-run] [--force] [--json]
+python3 <skill>/scripts/skill_ops.py --install [--dry-run]
+python3 <skill>/scripts/skill_ops.py --version [--json]
+
+# Project Inspection, Resumption & Housekeeping
+python3 <skill>/scripts/skill_ops.py --status <P> [--json]
+python3 <skill>/scripts/skill_ops.py --resume <P> [--dry-run] [--offline]
+python3 <skill>/scripts/skill_ops.py --clean <P> [--dry-run] [--all]
+python3 <skill>/scripts/skill_ops.py --qa <P> [--json]
+
+# Verification & Built-In Catalogs
+python3 <skill>/scripts/skill_ops.py --test [--live-engines] [--offline]
+python3 <skill>/scripts/skill_ops.py --brands [--json]
+python3 <skill>/scripts/skill_ops.py --glossaries [--specialty cardiology] [--json]
+python3 <skill>/scripts/skill_ops.py --presets [--json]
+```
+
+### 7.2 Stage-by-Stage Pipeline Commands
+
 Every stage can also be driven manually from the terminal (`<skill>` = skill folder, `<P>` = your project folder):
 
 ```bash
@@ -327,12 +368,14 @@ python3 <skill>/scripts/deliver_qa.py <P>
 
 ## 8. Troubleshooting & FAQ
 
+- **How do I check my environment, update the skill, or inspect/clean a project quickly?**
+  - Run `python3 <skill>/scripts/skill_ops.py --doctor` for full codec/engine/hardware diagnostics, `--update` to safely pull new commits from GitHub, `--status <P>` to inspect scene freshness without bloating context, `--resume <P>` to continue from the exact checkpoint, and `--clean <P>` to reclaim intermediate `build/` disk space while keeping your assets, scripts, and `output/final.mp4`.
 - **`BLOCKED (Gate 2): Storyboard has not been approved yet`**
-  - This safety check prevents accidental renders before visual review. Open `<P>/storyboard_viewer.html`, verify every scene, and run `storyboard_build.py <P> --approve`.
+  - This safety check prevents accidental renders before visual review (including during `skill_ops.py --resume <P>`). Open `<P>/storyboard_viewer.html`, verify every scene, and run `storyboard_build.py <P> --approve`.
 - **Rendering feels slow on a laptop or cloud VM without a GPU**
-  - Check `setup.sh --check`. On CPU-only machines, Remotion sets `REMOTION_GL=swangle` (and bundles once per run), Three.js uses SwiftShader with direct FFmpeg frame piping, and headless Linux Blender automatically selects Cycles-CPU (`16` preview / `32` final samples). For >5 min lectures without a GPU, prefer `motion_graphic`, `still_image`, or `open_mesh_threejs` over Blender Cycles.
+  - Check `python3 <skill>/scripts/skill_ops.py --doctor`. On CPU-only machines, Remotion sets `REMOTION_GL=swangle` (and bundles once per run), Three.js uses SwiftShader with direct FFmpeg frame piping, and headless Linux Blender automatically selects Cycles-CPU (`16` preview / `32` final samples). For >5 min lectures without a GPU, prefer `motion_graphic`, `still_image`, or `open_mesh_threejs` over Blender Cycles.
 - **Edited a scene or replaced an image asset — do I need `--force`?**
-  - No. `storyboard_build.py` and `render_orchestrator.py` compare each scene's current `content_hash` (including `asset_path` mtime/size and `brand.json`) against its `rendered_hash` and automatically re-render only affected scenes.
+  - No. `storyboard_build.py` and `render_orchestrator.py` compare each scene's current `content_hash` (including `asset_path` mtime/size and `brand.json`) against its `rendered_hash` and automatically re-render only affected scenes (or run `skill_ops.py --resume <P>`).
 - **Medical terms or acronyms were misspelled in auto-transcribed subtitles**
   - Add missing terms to `<P>/glossary.json` via `clinical_glossary.py build <P> --add "YourTerm"` and re-run `subtitle_engine.py <P>` and `audio_master.py <P>`. Opposing prefixes (`hypo-`/`hyper-`, `afferent`/`efferent`, etc.) are automatically protected from fuzzy swaps.
 - **Brand kit prints `WARNING: Primary text contrast is below WCAG AA 4.5:1`**
