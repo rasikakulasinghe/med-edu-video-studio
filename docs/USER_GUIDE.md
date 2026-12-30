@@ -201,6 +201,23 @@ python3 deliver_qa.py <P>
 
 `project_init.py --asked visuals,length` records what you chose, and `--user-delegated` that you left the rest to the app. `storyboard_build.py --idea "..."` records an idea later. `--without-previews`, `--accept-fallback` and `asset_fetch.py --accept-licence` are for your explicit yes only.
 
+Less common options:
+
+| Option | Does |
+| :--- | :--- |
+| `project_init.py --resolution 720p\|1080p\|4k`, `--fps 24\|30\|60` | size and frame rate |
+| `project_init.py --script-file`, `--audio-file`, `--reference-file`, `--music-file`, `--sfx-file` | takes your own files along |
+| `project_init.py --no-citations`, `--no-disclaimer` | leaves out the source line or the education notice |
+| `project_init.py --force` | replaces the settings of a project and keeps a copy |
+| `asset_fetch.py --license`, `--attribution` | records the licence and credit of your own file |
+| `asset_fetch.py --download-index 1` | takes the second search result instead of the first |
+| `audio_pipeline.py --voice` | names another voice of the chosen service |
+| `render_orchestrator.py --scenes S02,S04`, `--force` | draws only these scenes, or draws them again |
+| `render_orchestrator.py --workers 2` | uses less of the computer for pictures and footage |
+| `skill_ops.py --clean <P> --all` | also deletes the voice and its timing |
+
+Two more environment variables: `MED_EDU_BROWSER` gives the path of the browser for 3D when its own is not installed, and `MED_EDU_MAX_DOWNLOAD_MB` the largest download (500).
+
 Add `--json`, `--dry-run` or `--offline` where they apply. The scene fields are in [`references/`](../references/).
 
 ## 8. Questions and problems
@@ -214,6 +231,8 @@ Add `--json`, `--dry-run` or `--offline` where they apply. The scene fields are 
 **It refuses a picture because of its licence.** Only public domain, CC0 and CC BY are taken without asking. Choose another picture, or say that you accept the licence; some forbid commercial use or changes.
 
 **It does not read my file.** DICOM, HEIC, PDF, PowerPoint and SVG files must be converted first; the message says to what. Export a DICOM image without patient details.
+
+**The update says that files were changed.** Signing off a model is stored inside the skill folder. Run `--update --force`: it sets the change aside, updates, and puts it back. Look at the model list afterwards.
 
 **The render stopped half way.** Run it again. Finished scenes are kept.
 

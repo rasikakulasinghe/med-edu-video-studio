@@ -1,7 +1,7 @@
 # Still image
 
 1. **The user's image** first: `asset_fetch.py <P> --source register --kind stills --file <file>`. Confirm that names, dates and numbers are removed, also from the edges of the picture.
-2. **Open sources**: `--source openi` or `--source wikimedia` with `--query`. The licence is logged in `assets_license.md`; check it.
+2. **Open sources**: `--source openi` or `--source wikimedia` with `--query`. Public domain, CC0 and CC BY are taken; anything else is refused. Tell the user the licence, and add `--accept-licence` only if they agree. `--download-index 1` takes the second result. The licence is logged in `assets_license.md`.
 3. **A generated illustration** only if you can check every structure against a reference. Never generate a scan, slide or ECG.
 
 What is drawn: the whole image, never stretched or cropped, with title, labels, source and disclaimer around it. Side markers and scale bars stay visible.

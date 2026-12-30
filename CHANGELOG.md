@@ -5,9 +5,9 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [v0.4.0] — waiting for review
+## [v0.4.0] — 2026-12-30
 
-Fewer surprises: the app asks before each decision, and nothing on screen is cut, lost or mislabelled in silence.
+Fewer surprises: the app asks before each decision, and nothing on screen is cut, lost or mislabelled in silence. Projects made with v0.3.0 are drawn and approved once more.
 
 ### Asking and approving
 - **Question cards** for every setting, in two short cards with a recommended choice, and a third for a computer voice. "You decide" skips them. The project records who decided what, and the storyboard lists settings that nobody asked about.
@@ -16,6 +16,9 @@ Fewer surprises: the app asks before each decision, and nothing on screen is cut
 - **`storyboard_sheet_1.jpg`** shows all previews together, for a phone and for fewer tokens. The review page has "Approve all scenes", shows spoken and on-screen words apart, and its copied notes no longer say "APPROVED" for scenes nobody looked at.
 - **`output/credits.md`** lists sources, licences, and what is schematic or not reviewed.
 - Defaults are now the documented ones: silent and without subtitles. A recording that you give is used instead of being dropped.
+
+### Documentation
+- All guides follow the new steps. The user guide lists the less common options, and what to do when an update is refused after a model was signed off.
 
 ### Fixed: pictures
 - Text was cut with "…" when it did not fit. Now the check says what to shorten.
