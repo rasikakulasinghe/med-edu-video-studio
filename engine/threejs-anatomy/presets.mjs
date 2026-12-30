@@ -120,6 +120,7 @@ function valve(g, name, centre, normal, radius, leaflets, material) {
 }
 
 function buildHeart() {
+  const below = (top, f) => (x, y, z) => Math.max(f(x, y, z), y - top);
   const g = new THREE.Group();
   const lvOut = (cone([0.12, -0.04, -0.1], [0.46, -0.7, 0.24], 0.41, 0.2));
   const lvCav0 = cone([0.12, 0.0, -0.1], [0.38, -0.52, 0.14], 0.22, 0.08);
@@ -238,16 +239,21 @@ function buildHeart() {
   mitral(1); tricuspid(1); aortic(0); pulmonary(0);
   return {
     group: g, beat: update,
+    // Where a label may point when the section has taken its usual place away: [names, shape, corners].
+    regions: [
+      [["left ventricle", "lv"], cut(lvCav, papAL, papPM), ...box], [["right ventricle", "rv"], below(-0.1, cut(rvCav, papRV)), ...box], [["left atrium"], laCav, ...box], [["right atrium"], raCav, ...box],
+      [["interventricular septum"], below(-0.12, both(muscle, grow(lvCav, 0.16), grow(rvCav, 0.16))), ...box], [["papillary muscle", "papillary muscles"], both(union(papAL, papPM), lvCav), ...box],
+    ],
     landmarks: {
       // A fourth number is the thickness that still belongs to the structure: a chamber may be named on its own outer wall.
-      "left ventricle": [0.27, -0.26, 0.0, 0.42], "right ventricle": [-0.16, -0.16, 0.3, 0.3], "left atrium": [0.12, 0.46, -0.42, 0.26], "right atrium": [-0.58, 0.34, 0.0, 0.3],
+      "left ventricle": [0.47, -0.3, 0.05, 0.42], "right ventricle": [-0.16, -0.16, 0.3, 0.3], "left atrium": [0.12, 0.46, -0.42, 0.26], "right atrium": [-0.58, 0.34, 0.0, 0.3],
       "interventricular septum": [0.05, -0.32, 0.12], "interatrial septum": [-0.24, 0.36, -0.22], apex: [0.52, -0.86, 0.28, 0.12], "left auricle": [0.42, 0.34, 0.1, 0.1],
       "papillary muscle": [0.34, -0.23, 0.03], "papillary muscles": [0.34, -0.23, 0.03],
     },
     alias: {
       "aortic arch": [0.07, 1.04, -0.09, 0.24], "ascending aorta": [-0.09, 0.72, 0.06, 0.14], "descending aorta": [0.3, 0.0, -0.73, 0.12], lad: "left_anterior_descending_artery",
       "left anterior descending": "left_anterior_descending_artery", rca: "right_coronary_artery", lcx: "circumflex_artery", "left circumflex artery": "circumflex_artery",
-      svc: "superior_vena_cava", ivc: "inferior_vena_cava", "pulmonary veins": "left_superior_pulmonary_vein", lv: [0.27, -0.26, 0.0, 0.42], rv: [-0.16, -0.16, 0.3, 0.3],
+      svc: "superior_vena_cava", ivc: "inferior_vena_cava", "pulmonary veins": "left_superior_pulmonary_vein", lv: [0.47, -0.3, 0.05, 0.42], rv: [-0.16, -0.16, 0.3, 0.3],
       pda: "posterior_interventricular_artery", "posterior descending artery": "posterior_interventricular_artery",
     },
     cutAxis: "z",
@@ -408,7 +414,7 @@ function buildBrain() {
     group: g,
     landmarks: { "frontal lobe": [0.32, 0.42, 0.5, 0.35], "occipital lobe": [0.24, 0.2, -0.74, 0.3], "parietal lobe": [0.36, 0.6, -0.3, 0.3], "temporal lobe": [0.56, -0.12, 0.18, 0.2], pons: [0.09, -0.42, 0.1, 0.08], midbrain: [0, -0.18, 0.05], medulla: [0.04, -0.75, -0.06, 0.1], "lateral sulcus": [0.6, 0.04, 0.2], "lateral ventricle": [-0.1, 0.18, 0.0] },
     alias: { "circle of willis": [0.0, -0.32, 0.47], "medulla oblongata": [0.04, -0.75, -0.06, 0.1], ica: "internal_carotid_artery", mca: "middle_cerebral_artery", aca: "anterior_cerebral_artery", pca: "posterior_cerebral_artery", "sylvian fissure": [0.6, 0.04, 0.2], cerebrum: "left_hemisphere", "cerebral cortex": "left_hemisphere" },
-    cutAxis: "x",
+    cutAxis: "x", mirrored: true,
   };
 }
 

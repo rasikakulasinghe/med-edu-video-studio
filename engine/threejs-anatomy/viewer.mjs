@@ -122,8 +122,8 @@ function setUpCutaway(cutaway) {
   const edge = (sign > 0 ? box.max[axis] : -box.min[axis]) * 1 + 0.02;
   const end = sign * (typeof cutaway.end === "number" ? cutaway.end : 0);
   const start = Math.min(edge, sign > 0 && typeof cutaway.start === "number" ? cutaway.start : edge);
-  S.cut = { start, end };
   const targets = (Array.isArray(cutaway.target_meshes) ? cutaway.target_meshes : []).map(norm).filter(Boolean);
+  S.cut = { start, end, axis, all: !targets.length };
   const chain = (n) => { const out = []; for (let o = n; o && o !== root; o = o.parent) out.push(norm(o.name)); return out; };
   let hit = 0;
   const unseen = new Set(targets);
@@ -154,10 +154,37 @@ function findMeshes(name) {
   return [...out];
 }
 
+/**
+ * A place such as a chamber may lie in the half that the section takes away. Its label must then point to the part of
+ * the same structure that is left, never to whatever shows behind it.
+ */
+function keptPoint(key, hit) {
+  if (!S.cut?.all) return hit;
+  const rest = (p) => clipPlane.normal.dot(S.model.localToWorld(new THREE.Vector3(...p))) + S.cut.end;
+  for (const [names, inside, lo, hi] of S.regions) {
+    if (!names.includes(key)) continue;
+    let best = null, top = -Infinity;
+    const N = 44, at = (i, k) => lo[k] + ((hi[k] - lo[k]) * i) / N;
+    for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) for (let k = 0; k <= N; k++) {
+      const p = [at(i, 0), at(j, 1), at(k, 2)], d = inside(...p);
+      if (d > -0.012) continue;
+      const r = rest(p);
+      if (r < 0.01) continue;
+      const score = Math.min(-d, 0.12) - 0.35 * r;
+      if (score > top) { top = score; best = p; }
+    }
+    if (best) return [...best, hit[3]];
+  }
+  if (rest(hit) > 0.01) return hit;
+  if (S.mirrored && S.cut.axis === "x") return [-hit[0], ...hit.slice(1)];
+  return hit;
+}
+
 function resolve(name) {
   const key = norm(name);
   let hit = null;
   for (const [k, v] of Object.entries({ ...S.landmarks, ...S.alias })) if (norm(k) === key) hit = v;
+  if (Array.isArray(hit)) hit = keptPoint(key, hit);
   if (Array.isArray(hit)) return { point: S.model.localToWorld(new THREE.Vector3(...hit.slice(0, 3))), depth: hit[3] || 0 };
   const meshes = findMeshes(typeof hit === "string" ? hit : name);
   return meshes.length ? { meshes } : null;
@@ -258,8 +285,9 @@ function sortBoxes() {
   if (!beside) return sortGrid(labels, all) || keep();
   const height = (b) => labels.get(b.text).mesh.localToWorld(labels.get(b.text).local.clone()).project(camera).y;
   const pointing = all.filter((b) => labels.has(b.text)).sort((a, b) => height(b) - height(a));
-  const order = [...pointing, ...all.filter((b) => !labels.has(b.text))];
   const gap = all.length > 1 ? all[1].y0 - all[0].y1 : 0;
+  uncross(pointing, labels, all[0], gap);
+  const order = [...pointing, ...all.filter((b) => !labels.has(b.text))];
   let y = all[0].y0;
   for (const b of order) {
     const h = b.y1 - b.y0;
@@ -267,6 +295,27 @@ function sortBoxes() {
     const l = labels.get(b.text);
     if (l) Object.assign(l.box, { y0: y, y1: y + h });
     y += h + gap;
+  }
+}
+
+/** Structures at the same height need more than an order by height: swap two labels as long as their pointers cross. */
+function uncross(boxes, labels, first, gap) {
+  const tip = new Map(boxes.map((b) => {
+    const l = labels.get(b.text), p = l.mesh.localToWorld(l.local.clone()).project(camera);
+    return [b, [S.media.x + ((p.x + 1) / 2) * S.media.w, S.media.y + ((1 - p.y) / 2) * S.media.h]];
+  }));
+  const side = (a, b, c) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
+  for (let round = 0, again = true; again && round < 50; round++) {
+    again = false;
+    let y = first.y0;
+    const start = boxes.map((b) => { const h = b.y1 - b.y0, at = [first.x0, y + h / 2]; y += h + gap; return at; });
+    for (let i = 0; i < boxes.length && !again; i++) for (let j = i + 1; j < boxes.length && !again; j++) {
+      const a = tip.get(boxes[i]), b = tip.get(boxes[j]);
+      if (side(start[i], a, start[j]) !== side(start[i], a, b) && side(start[j], b, start[i]) !== side(start[j], b, a)) {
+        [boxes[i], boxes[j]] = [boxes[j], boxes[i]];
+        again = true;
+      }
+    }
   }
 }
 
@@ -315,6 +364,7 @@ function drawMarks() {
       const p = l.mesh.localToWorld(l.local.clone()), n = p.clone().project(camera);
       if (!l.mesh.visible) continue;
       if (S.cut && l.mesh.isMesh && l.mesh.material.clippingPlanes?.length && clipPlane.distanceToPoint(p) < -0.02 * S.radius) continue; // cut away
+      if (S.cut?.all && l.mesh === S.model && clipPlane.distanceToPoint(p) < -0.16) continue; // a place that is cut away
       if (n.x < -1 || n.x > 1 || n.y < -1 || n.y > 1) continue;
       const tx = mx + ((n.x + 1) / 2) * mw, ty = my + ((1 - n.y) / 2) * mh;
       const px = Math.min(w - 1, Math.floor(((n.x + 1) / 2) * w)), py = Math.min(h - 1, Math.floor(((n.y + 1) / 2) * h)), q = 4 * (py * w + px);
@@ -375,7 +425,7 @@ window.loadAnatomyScene = async function (cfg) {
   clear();
   const media = cfg.media || { x: 0, y: 0, w: cfg.width, h: cfg.height };
   const cam = cfg.camera || {}, motion = String(cfg.motion || "orbit").toLowerCase();
-  S = { cfg, media, motion, base: baseView(cam), landmarks: {}, alias: {}, labels: [], fps: cfg.fps || 30, seconds: cfg.seconds || 1 };
+  S = { cfg, media, motion, base: baseView(cam), landmarks: {}, alias: {}, regions: [], labels: [], fps: cfg.fps || 30, seconds: cfg.seconds || 1 };
   const pole = Math.abs(S.base.el) > 85;
   S.span = typeof cam.orbit_deg === "number" ? cam.orbit_deg : motion === "turntable" ? 360 : motion === "orbit" && !pole ? 40 : 0;
 
@@ -413,7 +463,7 @@ window.loadAnatomyScene = async function (cfg) {
       if (!build) throw new Error(`There is no built-in model called "${cfg.preset}". Use one of: ${Object.keys(PRESETS).join(", ")}, or give a 3D file.`);
       const p = build();
       obj = p.group;
-      Object.assign(S, { landmarks: p.landmarks, alias: p.alias, cutAxis: p.cutAxis, beat: p.beat });
+      Object.assign(S, { landmarks: p.landmarks, alias: p.alias, regions: p.regions || [], mirrored: p.mirrored, cutAxis: p.cutAxis, beat: p.beat });
     }
     const r = cfg.modelRotation || [0, 0, 0];
     obj.rotation.set(...r.map((d) => (Number(d) || 0) * RAD));
@@ -468,6 +518,7 @@ function pose(frame, total) {
   if (S.motion === "pulse" && S.beat) S.beat(frame / S.fps, S.cfg.heartRateBpm || 72);
   if (S.update) S.update(t, frame, total);
   scene.updateMatrixWorld(true);
+  camera.updateMatrixWorld(true); // also needed before the first picture: labels are sorted then
 }
 
 window.seekFrame = function (frame, total) {
