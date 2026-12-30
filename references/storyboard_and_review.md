@@ -41,6 +41,7 @@ Unless the user supplied an explicit script structure, organize scenes along a c
   ]
 }
 ```
+Optional per-scene fields: `"fade_edges": true` (default `false` for clean CapCut joins) and 3D accuracy controls (`camera`, `cutaway`, `motion`, `model_rotation`, `preserve_scale`, `scale_factor`, `scale_bar`, `custom_scene_script` — see `references/mode_3d_anatomy.md`).
 
 ## 4. Mode-Specific Preview Stills (`<P>/build/previews/SXX.png`)
 

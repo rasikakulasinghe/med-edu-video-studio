@@ -14,8 +14,8 @@
 - **Honest data visualization:** Bar charts start at zero; log scales declare base and zero-handling; axes always display SI/clinical units (e.g., `mmol/L`, `mmHg`, `mL/min/1.73 m²`); uncertainty bars declare `SD`, `SE`, or `95% CI`.
 - **Anatomical honesty:** Use standard *Terminologia Anatomica* terms. Keep spatial relations (anterior/posterior, medial/lateral, superior/inferior, ipsilateral/contralateral) accurate. Use selective cutaways rather than misleading full-body transparency. Clearly label schematic diagrams or enlarged/slowed cellular processes (e.g., `Schematic — not to scale`, `Slowed 100×`).
 - **Pharmacological accuracy:** Use International Nonproprietary Names (INN / generic names) first (e.g., *dapagliflozin*, *norepinephrine*, *piperacillin-tazobactam*). Avoid branded drug names unless clinically essential.
-- **Disclaimers & Citations:** Respect `project.json -> clinical.show_on_screen_citations` and `show_medical_disclaimer`. When enabled, render compact inline citation tags (e.g., `ESC 2024`, `PMID: 31535829`) and an unobtrusive educational disclaimer on the end card.
+- **Disclaimers & Citations:** Respect `project.json -> clinical.show_on_screen_citations` and `show_medical_disclaimer`. When enabled, render compact inline citation tags (e.g., `ESC 2024`, `PMID: 31535829`) and an unobtrusive educational disclaimer tag (omit unrequested full end-cards so clips join cleanly in CapCut).
 
 ## 3. Terminology & Spelling Lock
 
-Run `python3 <skill>/scripts/clinical_glossary.py build <P> --specialty <specialty>` before transcription or subtitle generation so every anatomical, pathological, and pharmacological term is locked in `<P>/glossary.json`. Run `clinical_glossary.py audit <P>` before final delivery.
+Run `python3 <skill>/scripts/clinical_glossary.py build <P> --specialty <specialty>` before transcription or subtitle generation so anatomical, pathological, and pharmacological single terms, multi-word phrases, and 2+ letter clinical acronyms (`MI`, `AF`, `CT`, `HFrEF`, `STEMI`) are locked in `<P>/glossary.json` with antonym polarity protection. Run `clinical_glossary.py audit <P>` before final delivery.

@@ -9,6 +9,6 @@ Use this mode when assembling clinical demonstration footage, endoscopy/laparosc
 
 ## Editorial Rules
 - Cut to narration beats (`3–7 s` average shot length; longer for continuous procedural steps).
-- Normalize frame rate (`30` or `60 fps`), aspect ratio (`16:9` or `9:16` center-weighted crop), and subtle exposure consistency across clips.
+- Normalize frame rate (`24`, `30`, or `60 fps` CFR), aspect ratio (`16:9`, `9:16`, or `1:1` center-weighted crop across `720p`/`1080p`/`4K`), clean CapCut edges (`fade_edges: false` by default), and subtle exposure consistency across clips. Independent B-roll chunks render in parallel via `--workers`.
 - Pair every clip with clean clinical lower-thirds or structured key-point callouts from `brand.json`.
-- Record every clip's license and source in `assets_license.md`.
+- Record every clip's license and source in `assets_license.md` (and confirm PHI de-identification before uploading any reference image to cloud video APIs).

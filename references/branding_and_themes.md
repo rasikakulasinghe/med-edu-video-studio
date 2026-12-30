@@ -23,6 +23,7 @@ python3 <skill>/scripts/brand_kit.py apply cardiology-grand-rounds <P>
 
 - **Contrast minimums:** Primary text vs background must meet **≥ 4.5:1**; large headers and essential graphical callouts/arrows must meet **≥ 3.0:1**.
 - **Redundant encoding:** Never rely on red vs green alone to distinguish pathological vs normal curves or structures — pair color with line style (solid vs dashed), direct labels, or icons.
-- **Safe margins:**
-  - `16:9` (1920×1080): keep all text & callouts inside `72 px` margins.
-  - `9:16` (1080×1920): keep critical content between `y = 220 px` and `y = 1640 px` (`top 220 px`, `bottom 280 px`, `sides 64 px`) so mobile UI overlays never obscure clinical labels.
+- **Safe margins (proportionally scaled across `720p`, `1080p`, and `4K`):**
+  - `16:9` (1920×1080 base): keep all text & callouts inside `72 px` margins.
+  - `1:1` (1080×1080 base): keep all text & callouts inside `64 px` side / `68 px` bottom margins.
+  - `9:16` (1080×1920 base): keep critical content between `y = 220 px` and `y = 1640 px` (`top 220 px`, `bottom 280 px`, `sides 64 px`) so mobile UI overlays never obscure clinical labels.

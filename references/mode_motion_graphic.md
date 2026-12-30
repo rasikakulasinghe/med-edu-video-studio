@@ -10,4 +10,5 @@ Use this mode when the video teaches pathophysiology pathways, pharmacology PK/P
   3. *Differential Comparison Matrix* (highlight active cell row-by-row)
   4. *Diagnostic / Management Algorithm* (decision diamonds with explicit thresholds & guideline tags)
 - **Color & contrast:** Use `brand.json -> palette.data_series` (Okabe-Ito colorblind-safe). Never encode clinical meaning by red/green hue alone.
-- **CPU fallback:** On headless Linux without GPU, run Remotion with `REMOTION_GL=swangle`. If `engine/remotion-template/node_modules` is not yet installed, `render_orchestrator.py` automatically falls back to deterministic Pillow + FFmpeg animated clinical motion cards.
+- **Aspect & resolution scaling:** `engine/remotion-template` provides `MedicalScene` (`16:9`), `MedicalSceneVertical` (`9:16`), and `MedicalSceneSquare` (`1:1`) with proportional scaling across `720p`, `1080p`, and `4K`.
+- **CPU fallback & deferred bundling:** On headless Linux without GPU, Remotion runs with `REMOTION_GL=swangle` and defers bundle-once compilation until after Gate 2 approval and cache checks. If `engine/remotion-template/node_modules` is not yet installed, `render_orchestrator.py` automatically falls back to proportionally scaled TrueType Pillow + FFmpeg animated clinical motion cards.
